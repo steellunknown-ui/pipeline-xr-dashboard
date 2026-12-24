@@ -1,153 +1,133 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase-server";
 import { recordAuditEvent, AuditMessages } from "@/lib/audit-log";
+import { DeploymentEngine } from "@/lib/deployment-engine";
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id: deploymentId } = await params;
     const supabase = await createClient();
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
 
     if (authError || !user) {
-      return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 200 });
+      return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
     }
 
-    const body = await request.json();
-    const { confirm } = body;
+    const body = await request.json().catch(() => ({}));
+    const { confirm } = body as { confirm?: boolean };
 
-    // Fetch current deployment
+    // Fetch current deployment (ownership verified)
     const { data: currentDeployment, error: currentError } = await supabase
       .from("deployments")
-      .select(`
-        *,
-        projects!inner(user_id, name)
-      `)
+      .select("*, projects!inner(user_id, name)")
       .eq("id", deploymentId)
-      .eq("projects.user_id", user.id)
+      .eq("user_id", user.id)
       .single();
 
     if (currentError || !currentDeployment) {
-      return NextResponse.json({ success: false, error: "Deployment not found" }, { status: 200 });
+      return NextResponse.json({ success: false, error: "Deployment not found" }, { status: 404 });
     }
 
-    // Fetch last successful deployment of same project
+    // Fetch last successful deployment of same project ('success' or legacy 'completed')
     const { data: successfulDeployment, error: successError } = await supabase
       .from("deployments")
       .select("*")
       .eq("project_id", currentDeployment.project_id)
-      .eq("status", "completed")
+      .eq("user_id", user.id)
+      .in("status", ["success", "completed"])
+      .neq("id", deploymentId)
       .order("created_at", { ascending: false })
       .limit(1)
-      .single();
+      .maybeSingle();
 
     if (successError || !successfulDeployment) {
       return NextResponse.json({
         success: false,
-        error: "No successful deployment available for rollback"
-      }, { status: 200 });
+        error: "No previous successful deployment available for rollback",
+      });
     }
 
-    // Generate rollback reason using comparison logic
-    let reason = "Latest deployment failed";
+    const reason = `Rolling back from failed deployment to last green version (${
+      successfulDeployment.commit_sha ? successfulDeployment.commit_sha.slice(0, 7) : successfulDeployment.branch
+    })`;
 
-    // Get comparison data to understand why rollback is needed
-    try {
-      const compareResponse = await fetch(`${process.env.NEXT_PUBLIC_SITE_URL}/api/deployments/${deploymentId}/compare`);
-      if (compareResponse.ok) {
-        const compareData = await compareResponse.json();
-        if (compareData.success && compareData.summary) {
-          reason = compareData.summary;
-        }
-      }
-    } catch (error) {
-      // Fallback to basic reason if comparison fails
-    }
-
-    // If not confirming, return preview
     if (!confirm) {
       return NextResponse.json({
         success: true,
         rollback_to: {
           deployment_id: successfulDeployment.id,
-          commit_sha: successfulDeployment.commit_sha,
-          source: successfulDeployment.source,
+          commit_sha: successfulDeployment.commit_sha || successfulDeployment.id.slice(0, 7),
+          source: successfulDeployment.source || "github",
           created_at: successfulDeployment.created_at,
-          deployment_url: successfulDeployment.deployment_url
+          deployment_url: successfulDeployment.alias_url || successfulDeployment.deployment_url,
         },
-        reason
-      }, { status: 200 });
+        reason,
+      });
     }
 
-    // Execute rollback - create new deployment
+    // Create new deployment using verified schema columns
     const { data: rollbackDeployment, error: rollbackError } = await supabase
       .from("deployments")
       .insert({
         project_id: currentDeployment.project_id,
         user_id: user.id,
-        source: successfulDeployment.source,
-        commit_sha: successfulDeployment.commit_sha,
-        branch: successfulDeployment.branch,
-        environment: currentDeployment.environment,
-        framework: successfulDeployment.framework,
-        status: "queued",
-        rollback_from_deployment_id: deploymentId,
-        rollback_reason: reason
+        source: successfulDeployment.source || "github",
+        commit_sha: successfulDeployment.commit_sha || null,
+        commit_message: `rollback: restored from ${successfulDeployment.id.slice(0, 8)}`,
+        branch: successfulDeployment.branch || "main",
+        environment: currentDeployment.environment || "production",
+        status: "pending",
+        started_at: new Date().toISOString(),
       })
       .select()
       .single();
 
-    if (rollbackError) {
+    if (rollbackError || !rollbackDeployment) {
       return NextResponse.json({
         success: false,
-        error: "Failed to create rollback deployment"
-      }, { status: 200 });
+        error: rollbackError?.message || "Failed to create rollback deployment",
+      });
     }
 
-    // Copy environment variables from successful deployment
-    const { data: successfulEnvs } = await supabase
-      .from("environment_variables")
-      .select("key, value, is_secret")
-      .eq("project_id", currentDeployment.project_id)
-      .lte("created_at", successfulDeployment.created_at);
+    await supabase.from("deployment_logs").insert({
+      deployment_id: rollbackDeployment.id,
+      user_id: user.id,
+      message: `⏪ Rollback initiated to ${successfulDeployment.branch} (${
+        successfulDeployment.commit_sha?.slice(0, 7) || successfulDeployment.id.slice(0, 8)
+      })`,
+      level: "info",
+    });
 
-    if (successfulEnvs && successfulEnvs.length > 0) {
-      const envInserts = successfulEnvs.map(env => ({
-        project_id: currentDeployment.project_id,
-        key: env.key,
-        value: env.value,
-        is_secret: env.is_secret,
-        user_id: user.id
-      }));
-
-      await supabase.from("environment_variables").insert(envInserts);
-    }
-
-    // Record audit event (fire-and-forget)
     recordAuditEvent({
       eventType: "ROLLBACK_TRIGGERED",
       deploymentId: rollbackDeployment.id,
       projectId: currentDeployment.project_id,
       actorType: "user",
       actorUserId: user.id,
-      actorLabel: "Manual action",
+      actorLabel: "Manual rollback",
       message: AuditMessages.rollbackTriggered(successfulDeployment.id),
     });
+
+    // Launch real deployment via unified DeploymentEngine
+    DeploymentEngine.startDeployment(rollbackDeployment.id).catch(console.error);
 
     return NextResponse.json({
       success: true,
       deployment: {
         id: rollbackDeployment.id,
-        status: "queued",
+        status: "pending",
         rollback_from: deploymentId,
-        reason
-      }
-    }, { status: 200 });
-
+        reason,
+      },
+    });
   } catch (error) {
     console.error("Rollback error:", error);
     return NextResponse.json({
       success: false,
-      error: "Failed to process rollback"
-    }, { status: 200 });
+      error: "Failed to process rollback",
+    });
   }
 }

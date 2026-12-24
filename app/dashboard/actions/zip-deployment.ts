@@ -57,7 +57,7 @@ export async function processZipBundle(filePath: string, userId: string) {
     const dependencies: string[] = [];
     let framework = 'Unknown';
     let buildCommand = 'npm run build';
-    let envVars: string[] = [];
+    const envVars: string[] = [];
 
     for (const [path, file] of Object.entries(zip.files)) {
       if (file.dir) continue;

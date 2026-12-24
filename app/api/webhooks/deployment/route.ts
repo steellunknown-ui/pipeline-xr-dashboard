@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
-import { getSupabaseServer } from "@/lib/supabase-server";
 import { pollForAliasWithRetries } from "@/lib/alias-resolver";
 import { createClient } from "@supabase/supabase-js";
 import { getRepoTree, getFileContent, getLatestCommitSha, createBlob, createTree, createCommit, updateBranchRef } from "@/lib/github-api";
-import { analyzeErrorWithOpenRouter } from "@/lib/ai-fix-engine";
+import { analyzeErrorWithOpenRouter, applyFixToContent } from "@/lib/ai-fix-engine";
+import { decryptSecret } from "@/lib/crypto";
+import { chatAI } from "@/lib/ai-client";
 import crypto from "crypto";
 
 export const dynamic = "force-dynamic";
@@ -15,15 +16,20 @@ async function runAutoRetry(deployment: any, logsData: any, attempt: number) {
       process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
     );
 
-    // 1. Get user github token
-    let githubToken = process.env.GITHUB_PAT;
-    if (!githubToken) {
-      const { data: { users } } = await supabaseAdmin.auth.admin.listUsers();
-      const user = users.find(u => u.id === deployment.user_id);
-      const identity = user?.identities?.find((id: any) => id.provider === "github");
-      if (identity?.identity_data?.access_token) {
-        githubToken = identity.identity_data.access_token;
+    // 1. Get user github token first, only fall back to platform PAT if missing
+    let githubToken: string | undefined;
+    if (deployment.user_id) {
+      const { data: profile } = await supabaseAdmin
+        .from("user_profiles")
+        .select("github_access_token")
+        .eq("id", deployment.user_id)
+        .maybeSingle();
+      if (profile?.github_access_token) {
+        githubToken = decryptSecret(profile.github_access_token);
       }
+    }
+    if (!githubToken) {
+      githubToken = process.env.GITHUB_PAT;
     }
     
     if (!githubToken) {
@@ -67,7 +73,6 @@ async function runAutoRetry(deployment: any, logsData: any, attempt: number) {
     
     const repoTree = await getRepoTree(githubToken, owner, repoName, branch);
     
-    const { chatAI } = require("@/lib/ai-client");
     const extractPathRes = await chatAI([{
       role: "user", 
       content: `Extract the broken file path from these logs. Return ONLY the file path string.\n\n${fullLogs.substring(fullLogs.length - 2000)}`
@@ -88,11 +93,8 @@ async function runAutoRetry(deployment: any, logsData: any, attempt: number) {
 
     const baseTreeSha = oldCommit.tree.sha;
     
-    // Apply patch string replacement
-    let newFileContent = fileContent;
-    for (const line of fixResult.linesToReplace) {
-       newFileContent = newFileContent.replace(line.oldContent, line.newContent);
-    }
+    // Apply patch cleanly using shared helper
+    const newFileContent = applyFixToContent(fileContent, fixResult);
 
     const blobSha = await createBlob(githubToken, owner, repoName, newFileContent);
     const newTreeSha = await createTree(githubToken, owner, repoName, baseTreeSha, filePath, blobSha);
@@ -122,15 +124,21 @@ export async function POST(req: Request) {
     const signature = req.headers.get("x-vercel-signature");
     const secret = process.env.PIPELINE_WEBHOOK_SECRET;
 
-    if (secret && signature) {
+    if (secret) {
+      if (!signature) {
+        console.warn("❌ [WEBHOOK] Missing x-vercel-signature header.");
+        return NextResponse.json({ error: "Missing webhook signature" }, { status: 401 });
+      }
       const hmac = crypto.createHmac("sha1", secret);
       const digest = hmac.update(rawBody).digest("hex");
-      if (digest !== signature) {
-        // Log mismatch but DO NOT reject — secret rotation causes false failures
-        console.warn(`⚠️ [WEBHOOK] Signature mismatch (continuing anyway). Expected: ${digest}, Got: ${signature}`);
-      } else {
-        console.log("✅ [WEBHOOK] Signature verified.");
+      const a = Buffer.from(digest, "utf8");
+      const b = Buffer.from(signature, "utf8");
+      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+        console.warn("❌ [WEBHOOK] Invalid x-vercel-signature.");
+        return NextResponse.json({ error: "Invalid webhook signature" }, { status: 401 });
       }
+    } else if (process.env.NODE_ENV === "production") {
+      return NextResponse.json({ error: "PIPELINE_WEBHOOK_SECRET not configured" }, { status: 500 });
     }
 
     const body = JSON.parse(rawBody);
@@ -190,29 +198,6 @@ export async function POST(req: Request) {
       }
     }
 
-    // Last fallback: find most recent building deployment and link it
-    if (!deployment) {
-      const { data: byProject } = await supabase
-        .from("deployments")
-        .select("*, projects(*)")
-        .eq("status", "building")
-        .order("created_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-      if (byProject) {
-        await supabase
-          .from("deployments")
-          .update({
-            vercel_deployment_id: vercelId,
-            deployment_url: deploymentData.url ? `https://${deploymentData.url}` : null
-          })
-          .eq("id", byProject.id);
-        deployment = { ...byProject, vercel_deployment_id: vercelId };
-        console.log(`🔗 [WEBHOOK] Linked vercel id ${vercelId} to deployment ${byProject.id}`);
-      }
-    }
-
     if (!deployment) {
       console.warn(`⚠️ [WEBHOOK] No deployment found for vercel id: ${vercelId}`);
       return NextResponse.json({ error: "Deployment not found" }, { status: 404 });
@@ -220,6 +205,8 @@ export async function POST(req: Request) {
 
     const projectId = deployment.project_id;
     const isAiFixRun = commitMessage.includes("AI auto-fix by Pipeline XR");
+
+    const vercelToken = process.env.PIPELINE_VERCEL_TOKEN || process.env.PIPELINE_XR_VERCEL_TOKEN || "";
 
     if (state === "READY") {
       // 1. Mark as success
@@ -232,14 +219,16 @@ export async function POST(req: Request) {
         .eq("id", deployment.id);
 
       // 2. Trigger alias fetching and screenshot asynchronously (don't await)
-      pollForAliasWithRetries(deployment.id, vercelId, projectId, process.env.PIPELINE_XR_VERCEL_TOKEN!);
+      if (vercelToken) {
+        pollForAliasWithRetries(deployment.id, vercelId, projectId, vercelToken);
+      }
 
     } else if (state === "ERROR" || state === "CANCELED") {
       // Fetch error logs to store locally
       let logsData = [];
       try {
         const logsRes = await fetch(`https://api.vercel.com/v2/deployments/${vercelId}/events`, {
-          headers: { Authorization: `Bearer ${process.env.PIPELINE_XR_VERCEL_TOKEN}` }
+          headers: { Authorization: `Bearer ${vercelToken}` }
         });
         if (logsRes.ok) {
           logsData = await logsRes.json();

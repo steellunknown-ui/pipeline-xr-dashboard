@@ -1,213 +1,276 @@
-import { createClient } from '@supabase/supabase-js';
-import { disableDeploymentProtection } from '@/app/dashboard/actions/vercel-protection';
-import { pollForAliasWithRetries } from '@/lib/alias-resolver';
+import { createClient } from "@supabase/supabase-js";
+import { disableDeploymentProtection } from "@/app/dashboard/actions/vercel-protection";
+import { pollForAliasWithRetries } from "@/lib/alias-resolver";
+import { decryptSecret } from "@/lib/crypto";
+import {
+  buildNamespacedVercelSlug,
+  deployGithubRepoTarballToVercel,
+  deployZipBufferToVercel,
+  ensureVercelProject,
+  syncEnvVarsToVercel,
+} from "@/lib/vercel-deploy";
+import { downloadProjectZipBuffer, getAdminSupabase } from "@/lib/project-source";
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+function _unusedDeploymentEngineHeaderGuard() { return null; }
 
 export class DeploymentEngine {
-  
-  static async startDeployment(deploymentId: string, projectSlug: string): Promise<void> {
-    // Get deployment data
+  static async startDeployment(deploymentId: string, _projectSlug?: string): Promise<void> {
+    const supabase = getAdminSupabase();
+
     const { data: deploymentData } = await supabase
-      .from('deployments')
-      .select('user_id, source, project_id, projects(vercel_project_id)')
-      .eq('id', deploymentId)
+      .from("deployments")
+      .select("user_id, source, project_id, branch, environment")
+      .eq("id", deploymentId)
       .single();
 
     if (!deploymentData) return;
 
-    // Start watcher directly
-    if (deploymentData.user_id) {
-      const { startDeploymentWatcher } = await import('@/lib/deployment-watcher');
-      startDeploymentWatcher(deploymentData.user_id, deploymentId);
-    }
+    const source = deploymentData.source === "zip" ? "zip" : "github";
 
-    if (deploymentData.source === 'zip') {
-      await this.simulateFailure(deploymentId, 'deploying', 'ZIP deployments are deprecated. Please use GitHub deployments.');
-      return;
-    }
-
-    if (deploymentData.source === 'github') {
-      this.runRealGithubDeployment(deploymentId, projectSlug, deploymentData.user_id, deploymentData.project_id)
-        .catch(err => {
-          console.error("GitHub Deployment failed:", err);
-          this.simulateFailure(deploymentId, 'deploying', err.message);
-        });
-      return;
-    }
+    await this.runRealDeployment(
+      deploymentId,
+      deploymentData.user_id,
+      deploymentData.project_id,
+      source,
+      deploymentData.branch,
+      deploymentData.environment || "production"
+    ).catch((err) => {
+      console.error("Deployment failed:", err);
+      this.markFailed(deploymentId, deploymentData.user_id, err.message);
+    });
   }
 
-  private static async runRealGithubDeployment(deploymentId: string, projectSlug: string, userId: string, projectId: string) {
-    const log = async (msg: string) => {
-      await supabase.from('deployment_logs').insert({ deployment_id: deploymentId, user_id: userId, message: msg, level: 'info' });
+  private static async runRealDeployment(
+    deploymentId: string,
+    userId: string,
+    projectId: string,
+    source: "github" | "zip",
+    deploymentBranch?: string,
+    environment = "production"
+  ) {
+    const supabase = getAdminSupabase();
+
+    const log = async (msg: string, level: "info" | "success" | "error" | "warn" = "info") => {
+      await supabase.from("deployment_logs").insert({
+        deployment_id: deploymentId,
+        user_id: userId,
+        message: msg,
+        level,
+      });
     };
 
     try {
-      await supabase.from('deployments').update({ status: 'building' }).eq('id', deploymentId);
-      await log('🚀 Initiating Vercel API deployment...');
-      
-      const { data: project } = await supabase
-        .from('projects')
-        .select('name, github_repo_id, github_repo_full_name, github_owner, github_default_branch, auto_deploy_branch, vercel_project_id')
-        .eq('id', projectId)
-        .single();
-        
-      if (!project?.github_repo_id || !project?.github_repo_full_name) {
-         throw new Error("GitHub Repository ID or Full Name not found on project. Please re-import the project from GitHub.");
-      }
-
-      const branch = project.auto_deploy_branch || project.github_default_branch || 'main';
-      const owner = project.github_owner || project.github_repo_full_name.split('/')[0];
-      
-      const vercelToken = process.env.PIPELINE_VERCEL_TOKEN;
-      if (!vercelToken) throw new Error("PIPELINE_VERCEL_TOKEN is not set.");
-      const teamIdStr = process.env.VERCEL_TEAM_ID ? `?teamId=${process.env.VERCEL_TEAM_ID}` : '';
-
-      // 1. Fetch and Sync ENVs to Vercel API BEFORE triggering deployment
-      await log(`⚙️ Syncing environment variables...`);
-      const { data: envVars } = await supabase.from('environment_variables').select('key, value').eq('project_id', projectId);
-      
-      if (envVars && envVars.length > 0) {
-         let existingEnvs: any[] = [];
-         try {
-           const envsRes = await fetch(`https://api.vercel.com/v9/projects/${projectSlug}/env${teamIdStr}`, {
-             headers: { 'Authorization': `Bearer ${vercelToken}` }
-           });
-           if (envsRes.ok) {
-             const data = await envsRes.json();
-             existingEnvs = data.envs || [];
-           }
-         } catch (e) {
-           console.warn("Failed to fetch existing Vercel envs", e);
-         }
-
-         for (const e of envVars) {
-           try {
-             const existing = existingEnvs.find((v: any) => v.key === e.key);
-             if (existing) {
-               await fetch(`https://api.vercel.com/v9/projects/${projectSlug}/env/${existing.id}${teamIdStr}`, {
-                 method: 'PATCH',
-                 headers: { 'Authorization': `Bearer ${vercelToken}`, 'Content-Type': 'application/json' },
-                 body: JSON.stringify({ value: e.value, type: 'encrypted', target: ['production', 'preview', 'development'] })
-               });
-             } else {
-               await fetch(`https://api.vercel.com/v10/projects/${projectSlug}/env${teamIdStr}`, {
-                 method: 'POST',
-                 headers: { 'Authorization': `Bearer ${vercelToken}`, 'Content-Type': 'application/json' },
-                 body: JSON.stringify({ key: e.key, value: e.value, type: 'encrypted', target: ['production', 'preview', 'development'] })
-               });
-             }
-           } catch (apiErr) {
-             console.warn(`Failed to sync env var ${e.key}:`, apiErr);
-           }
-         }
-         await log(`✅ Synced ${envVars.length} environment variables to Vercel.`);
-      }
-
-      // 2. Trigger Vercel Build via API
-      await log(`🚀 Triggering Vercel deployment on branch ${branch}...`);
-      
-      const deployRes = await fetch(`https://api.vercel.com/v13/deployments${teamIdStr ? teamIdStr + '&' : '?'}skipAutoDetectionConfirmation=1`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${vercelToken}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          name: projectSlug,
-          gitSource: {
-            type: "github",
-            repoId: project.github_repo_id,
-            ref: branch,
-            org: owner
-          }
-        })
-      });
-
-      if (!deployRes.ok) {
-         const errorText = await deployRes.text();
-         throw new Error(`Vercel API returned ${deployRes.status}: ${errorText}`);
-      }
-
-      const deployData = await deployRes.json();
-      const vercelDeploymentId = deployData.id;
-      const deployUrl = deployData.url ? `https://${deployData.url}` : null;
-
-      await log(`✅ Deployment initiated! Vercel ID: ${vercelDeploymentId}`);
-      
-      // Update DB with the deployment ID
       await supabase
-        .from('deployments')
-        .update({
-          vercel_deployment_id: vercelDeploymentId,
-          deployment_url: deployUrl
-        })
-        .eq('id', deploymentId);
+        .from("deployments")
+        .update({ status: "building", started_at: new Date().toISOString() })
+        .eq("id", deploymentId);
 
-      // Disable protection and start alias polling
-      if (project.vercel_project_id) {
-         disableDeploymentProtection(project.vercel_project_id).catch(e => console.error("Protection error:", e));
-         pollForAliasWithRetries(deploymentId, vercelDeploymentId, projectId, vercelToken).catch(e => console.error("Alias polling failed:", e));
-      } else {
-         // Attempt to get project ID if not saved
-         const projectInfoRes = await fetch(`https://api.vercel.com/v9/projects/${projectSlug}${teamIdStr}`, {
-           headers: { 'Authorization': `Bearer ${vercelToken}` }
-         });
-         if (projectInfoRes.ok) {
-           const projectInfo = await projectInfoRes.json();
-           if (projectInfo.id) {
-             await supabase.from('projects').update({ vercel_project_id: projectInfo.id }).eq('id', projectId);
-             disableDeploymentProtection(projectInfo.id).catch(e => console.error(e));
-             pollForAliasWithRetries(deploymentId, vercelDeploymentId, projectId, vercelToken).catch(e => console.error(e));
-           }
-         }
+      await log("🚀 Initiating Pipeline XR build engine...");
+
+      const { data: project, error: projectErr } = await supabase
+        .from("projects")
+        .select(
+          "id, name, source_type, zip_url, github_repo_url, github_repo_full_name, github_default_branch, auto_deploy_branch, vercel_project_id, project_slug"
+        )
+        .eq("id", projectId)
+        .single();
+
+      if (projectErr || !project) {
+        throw new Error(projectErr?.message || "Project not found.");
       }
 
-      await log(`🔄 Handing off tracking to Vercel Webhooks...`);
+      const vercelToken =
+        process.env.PIPELINE_VERCEL_TOKEN ||
+        process.env.PIPELINE_XR_VERCEL_TOKEN ||
+        process.env.VERCEL_TOKEN ||
+        process.env.VERCEL_API_TOKEN;
+      if (!vercelToken) {
+        throw new Error("Build cluster API credentials are not configured on the server.");
+      }
+      const teamId = process.env.VERCEL_TEAM_ID || undefined;
 
-    } catch (err: any) {
-      console.error(err);
-      await supabase.from('deployment_logs').insert({ deployment_id: deploymentId, user_id: userId, message: `❌ Deployment failed: ${err.message}`, level: 'error' });
-      await supabase.from('deployments').update({ status: 'failed', error_message: err.message, completed_at: new Date().toISOString() }).eq('id', deploymentId);
+      // Namespaced project slug so different users never collide on the platform
+      const namespacedSlug =
+        project.project_slug || buildNamespacedVercelSlug(userId, project.name);
+
+      // Ensure hosting target project exists before syncing envs
+      const ensuredProjectId =
+        project.vercel_project_id || (await ensureVercelProject(vercelToken, namespacedSlug, teamId));
+
+      if (ensuredProjectId && ensuredProjectId !== project.vercel_project_id) {
+        await supabase
+          .from("projects")
+          .update({ vercel_project_id: ensuredProjectId, project_slug: namespacedSlug })
+          .eq("id", projectId);
+      }
+
+      // Sync decrypted environment variables for target environment (plus production fallback)
+      const { data: envVars } = await supabase
+        .from("environment_variables")
+        .select("key, value, environment")
+        .eq("project_id", projectId);
+
+      const relevantEnvs = (envVars || []).filter(
+        (e) => e.environment === environment || e.environment === "production"
+      );
+
+      if (relevantEnvs.length > 0) {
+        await log(`⚙️ Syncing ${relevantEnvs.length} encrypted environment variable(s)...`);
+        const decryptedEnvs = relevantEnvs.map((e) => ({
+          key: e.key,
+          value: decryptSecret(e.value),
+        }));
+        await syncEnvVarsToVercel(vercelToken, namespacedSlug, decryptedEnvs, teamId);
+        await log(`✅ Synced environment variables securely.`);
+      }
+
+      let deployData: { id: string; url: string | null; projectId: string | null; framework?: string | null };
+
+      if (source === "zip") {
+        if (!project.zip_url) {
+          throw new Error("Uploaded archive reference is missing for this project.");
+        }
+
+        await log("📥 Downloading uploaded project archive from encrypted workspace...");
+        const zipBuffer = await downloadProjectZipBuffer(project.zip_url);
+        deployData = await deployZipBufferToVercel({
+          vercelToken,
+          projectSlug: namespacedSlug,
+          zipBuffer,
+          environment,
+          teamId,
+          projectName: project.name,
+          onProgress: async (m) => log(m),
+        });
+
+        if (deployData.framework) {
+          await supabase
+            .from("projects")
+            .update({ framework: deployData.framework })
+            .eq("id", projectId);
+        }
+      } else {
+        // Resolve owner & repo from github_repo_full_name or github_repo_url
+        let owner = "";
+        let repo = "";
+        if (project.github_repo_full_name && project.github_repo_full_name.includes("/")) {
+          [owner, repo] = project.github_repo_full_name.split("/");
+        } else if (project.github_repo_url) {
+          const match = project.github_repo_url.match(/github\.com\/([^\/]+)\/([^\/]+?)(?:\.git|\/)?$/i);
+          if (match) {
+            owner = match[1];
+            repo = match[2];
+          }
+        }
+
+        if (!owner || !repo) {
+          throw new Error("Project does not have a valid GitHub repository connected.");
+        }
+
+        const branch =
+          deploymentBranch || project.auto_deploy_branch || project.github_default_branch || "main";
+
+        // Load user's GitHub OAuth token (decrypted) so private repos deploy seamlessly
+        let githubToken: string | null = null;
+        const { data: profile } = await supabase
+          .from("user_profiles")
+          .select("github_access_token")
+          .eq("id", userId)
+          .maybeSingle();
+
+        if (profile?.github_access_token) {
+          githubToken = decryptSecret(profile.github_access_token);
+        }
+        if (!githubToken) {
+          githubToken = process.env.GITHUB_PAT || null;
+        }
+
+        await log(`📥 Fetching ${owner}/${repo}@${branch}...`);
+
+        deployData = await deployGithubRepoTarballToVercel({
+          vercelToken,
+          projectSlug: namespacedSlug,
+          owner,
+          repo,
+          branch,
+          githubToken,
+          environment,
+          teamId,
+          onProgress: async (m) => log(m),
+        });
+      }
+
+      await log(`✅ Build queued! Deployment ID: ${deployData.id}`, "success");
+
+      await supabase
+        .from("deployments")
+        .update({
+          vercel_deployment_id: deployData.id,
+          deployment_url: deployData.url,
+        })
+        .eq("id", deploymentId);
+
+      const finalVercelProjectId = deployData.projectId || ensuredProjectId;
+      if (finalVercelProjectId) {
+        await supabase
+          .from("projects")
+          .update({ vercel_project_id: finalVercelProjectId, project_slug: namespacedSlug })
+          .eq("id", projectId);
+        disableDeploymentProtection(finalVercelProjectId).catch((e) =>
+          console.error("Protection disable error:", e)
+        );
+      }
+
+      pollForAliasWithRetries(deploymentId, deployData.id, projectId, vercelToken).catch((e) =>
+        console.error("Alias polling error:", e)
+      );
+
+      await log("📡 Streaming live build logs...");
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Deployment failed unexpectedly.";
+      await this.markFailed(deploymentId, userId, msg);
     }
   }
 
-  static async simulateFailure(deploymentId: string, stage: string = 'installing', customError?: string): Promise<void> {
-    const errorLogs = [
-       customError ? `❌ ${customError}` : '❌ Deployment failed unexpectedly.'
-    ];
-
+  static async markFailed(deploymentId: string, userId: string | null, reason: string): Promise<void> {
+    const supabase = getAdminSupabase();
     await supabase
-      .from('deployments')
-      .update({ status: 'failed', error_message: customError || 'Deployment failed' })
-      .eq('id', deploymentId);
+      .from("deployments")
+      .update({
+        status: "failed",
+        error_message: reason,
+        completed_at: new Date().toISOString(),
+      })
+      .eq("id", deploymentId);
 
-    for (const logMessage of errorLogs) {
-      await supabase
-        .from('deployment_logs')
-        .insert({
-          deployment_id: deploymentId,
-          level: 'error',
-          message: logMessage,
-          created_at: new Date().toISOString(),
-        });
-    }
+    await supabase.from("deployment_logs").insert({
+      deployment_id: deploymentId,
+      user_id: userId,
+      level: "error",
+      message: `❌ Deployment failed: ${reason}`,
+      created_at: new Date().toISOString(),
+    });
+  }
+
+  static async simulateFailure(
+    deploymentId: string,
+    _stage = "installing",
+    customError?: string
+  ): Promise<void> {
+    await this.markFailed(deploymentId, null, customError || "Deployment failed unexpectedly.");
   }
 }
 
 export async function initializeDeploymentEngine(): Promise<void> {
+  const supabase = getAdminSupabase();
   const { data: queuedDeployments } = await supabase
-    .from('deployments')
-    .select('id, projects(name)')
-    .eq('status', 'pending');
+    .from("deployments")
+    .select("id")
+    .eq("status", "pending");
 
   if (queuedDeployments) {
     for (const deployment of queuedDeployments) {
-      const projectSlug = (deployment.projects as any)?.name?.toLowerCase().replace(/[^a-z0-9]/g, '-') || 'unknown-project';
-      DeploymentEngine.startDeployment(deployment.id, projectSlug);
+      DeploymentEngine.startDeployment(deployment.id).catch(console.error);
     }
   }
 }

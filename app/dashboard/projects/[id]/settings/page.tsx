@@ -22,6 +22,7 @@ import { GitHubProviderModal } from "@/components/modals/GitHubProviderModal";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { connectRepoToProject, disconnectRepo } from "@/app/dashboard/actions/github";
 import { GitHubRepoSelector } from "@/components/github-repo-selector";
+import { CustomDomainsSection } from "@/components/settings/CustomDomainsSection";
 
 interface GitHubRepo {
   id: number;
@@ -629,6 +630,9 @@ export default function ProjectSettingsPage() {
       </Card>
 
 
+
+      {/* Custom Domains */}
+      <CustomDomainsSection projectId={projectId} />
 
       {/* Maintenance Zone */}
       <Card>

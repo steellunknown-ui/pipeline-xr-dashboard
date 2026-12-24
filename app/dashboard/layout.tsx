@@ -52,14 +52,30 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    // Verify session exists, redirect if not
-    supabase.auth.getUser().then(({ data: { user } }) => {
+    let active = true;
+    async function verifySession() {
+      const { data: { user } } = await supabase.auth.getUser();
       if (!user) {
-        window.location.href = "/auth/login";
-      } else {
-        setReady(true);
+        window.location.href = "/login";
+        return;
       }
-    });
+
+      try {
+        const res = await fetch("/api/auth/session-stamp", { cache: "no-store" });
+        if (!res.ok) {
+          await supabase.auth.signOut();
+          window.location.href = "/login?expired=1";
+          return;
+        }
+      } catch {
+        // Non-fatal network glitch; allow dashboard render
+      }
+
+      if (active) setReady(true);
+    }
+
+    verifySession();
+    return () => { active = false; };
   }, []);
 
   if (!ready) {

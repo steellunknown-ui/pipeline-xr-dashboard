@@ -10,28 +10,41 @@ export async function POST(req: NextRequest) {
     }
 
     const supabase = await getSupabaseServer();
+    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    if (authError || !user) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
 
-    // Get deployment details
+    // Get deployment details (ownership verified)
     const { data: deployment, error: fetchError } = await supabase
       .from("deployments")
       .select("*, projects(id, name)")
       .eq("id", deploymentId)
+      .eq("user_id", user.id)
       .single();
 
-    if (fetchError || !deployment || !deployment.vercel_deployment_id) {
-      return NextResponse.json({ error: "Deployment not found or missing Vercel ID" }, { status: 404 });
+    if (fetchError || !deployment) {
+      return NextResponse.json({ error: "Deployment not found" }, { status: 404 });
     }
 
-    const vercelToken = process.env.PIPELINE_VERCEL_TOKEN;
+    if (!deployment.vercel_deployment_id) {
+      return NextResponse.json({
+        success: true,
+        state: deployment.status === "failed" ? "ERROR" : "QUEUED",
+        status: deployment.status,
+      });
+    }
+
+    const vercelToken = process.env.PIPELINE_VERCEL_TOKEN || process.env.PIPELINE_XR_VERCEL_TOKEN;
     const teamId = process.env.VERCEL_TEAM_ID;
-    
+
     if (!vercelToken) {
       return NextResponse.json({ error: "Vercel API token not configured" }, { status: 500 });
     }
 
     const vercelId = deployment.vercel_deployment_id;
-    // --- 1. Fetch deployment events (logs) from Vercel ---
-    // Get the recent logs from our DB to avoid duplicates
+
+    // 1. Fetch deployment events (logs) from Vercel and persist new lines
     const { data: recentLogs } = await supabase
       .from("deployment_logs")
       .select("message, created_at")
@@ -39,13 +52,10 @@ export async function POST(req: NextRequest) {
       .order("created_at", { ascending: false })
       .limit(200);
 
-    const existingMessages = new Set(recentLogs?.map(l => l.message) || []);
+    const existingMessages = new Set(recentLogs?.map((l) => l.message) || []);
     const latestLog = recentLogs?.[0];
-
-    // Overlap by 10 seconds to ensure no logs are missed
     const since = latestLog ? Math.max(0, new Date(latestLog.created_at).getTime() - 10000) : 0;
-    
-    // 1. Fetch deployment events using v13 which provides detailed stdout/stderr and delimiters
+
     let logsUrl = `https://api.vercel.com/v13/deployments/${vercelId}/events?direction=forward`;
     if (since > 0) logsUrl += `&since=${since}`;
     if (teamId) logsUrl += `&teamId=${teamId}`;
@@ -54,52 +64,55 @@ export async function POST(req: NextRequest) {
       headers: { Authorization: `Bearer ${vercelToken}` },
     });
 
-    let fetchedLogCount = 0;
-
     if (logsRes.ok) {
       const text = await logsRes.text();
-      let logsData: any[] = [];
+      let logsData: Array<{ type?: string; payload?: { text?: string }; text?: string; created?: number; date?: number }> = [];
       try {
         logsData = JSON.parse(text);
-      } catch (e) {
-        // If Vercel returns NDJSON streaming format
-        logsData = text.split('\n').filter(Boolean).map(line => {
-          try { return JSON.parse(line); } catch(err) { return null; }
-        }).filter(Boolean);
+      } catch {
+        logsData = text
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => {
+            try {
+              return JSON.parse(line);
+            } catch {
+              return null;
+            }
+          })
+          .filter(Boolean);
       }
 
       if (Array.isArray(logsData)) {
+        const validTypes = new Set(["command", "stdout", "stderr", "delimiter", "error"]);
         const newLogs = logsData
-          .filter(event => {
-            // Collect ALL requested event types
-            const validTypes = ["command", "stdout", "stderr", "delimiter"];
-            const hasText = event.payload?.text || event.text;
-            if (!validTypes.includes(event.type) || !hasText) return false;
-            
+          .filter((event) => {
             const msg = event.payload?.text || event.text;
+            if (!event.type || !validTypes.has(event.type) || !msg) return false;
             return !existingMessages.has(msg);
           })
-          .map(event => {
-            const msg = event.payload?.text || event.text;
+          .map((event) => {
+            const msg = (event.payload?.text || event.text || "").trimEnd();
+            const isErr =
+              event.type === "stderr" ||
+              event.type === "error" ||
+              /\b(error|failed|err!)\b/i.test(msg);
             return {
               deployment_id: deploymentId,
               user_id: deployment.user_id,
               message: msg,
-              // Treat stderr or type 'error' as error level
-              level: (event.type === "stderr" || event.type === "error" || msg.toLowerCase().includes("error")) ? "error" : "info",
-              created_at: new Date(event.created || event.date || Date.now()).toISOString()
+              level: isErr ? "error" : "info",
+              created_at: new Date(event.created || event.date || Date.now()).toISOString(),
             };
           });
 
         if (newLogs.length > 0) {
-          // Insert complete raw text logs in bulk without truncation
           await supabase.from("deployment_logs").insert(newLogs);
-          fetchedLogCount = newLogs.length;
         }
       }
     }
 
-    // --- 2. Check deployment status ---
+    // 2. Check current deployment state on Vercel
     let url = `https://api.vercel.com/v13/deployments/${vercelId}`;
     if (teamId) url += `?teamId=${teamId}`;
 
@@ -112,66 +125,66 @@ export async function POST(req: NextRequest) {
     }
 
     const vercelData = await res.json();
-    const state = vercelData.readyState; // QUEUED, BUILDING, READY, ERROR, CANCELED
+    const state: string = vercelData.readyState || vercelData.status;
 
     let newStatus = deployment.status;
-    let logMessage = null;
+    let logMessage: string | null = null;
     let level = "info";
+    const updateData: Record<string, unknown> = {};
 
     if (state === "READY") {
       newStatus = "success";
-      logMessage = "✅ Deployment completed successfully";
-      level = "success";
+      updateData.completed_at = new Date().toISOString();
+      if (vercelData.url) {
+        updateData.deployment_url = `https://${vercelData.url}`;
+      }
+      if (deployment.status !== "success") {
+        logMessage = "✅ Deployment completed successfully!";
+        level = "success";
+      }
     } else if (state === "ERROR") {
-      // Vercel can set readyState to ERROR but still stream typescript check failures.
-      // We will only declare it failed if we received no new logs in this poll.
-      // If logs are still streaming in, keep newStatus as 'building' so the frontend continues polling.
-      if (fetchedLogCount > 0) {
-        newStatus = "building";
-      } else {
-        newStatus = "failed";
-        logMessage = `❌ Deployment failed: ${vercelData.errorMessage || 'Unknown error'}`;
+      newStatus = "failed";
+      updateData.completed_at = new Date().toISOString();
+      const errReason = vercelData.errorMessage || vercelData.errorCode || "Build failed on Vercel";
+      updateData.error_message = errReason;
+      if (deployment.status !== "failed") {
+        logMessage = `❌ Deployment failed: ${errReason}`;
         level = "error";
       }
     } else if (state === "CANCELED") {
       newStatus = "cancelled";
-      logMessage = "⚠️ Deployment canceled";
-      level = "warn";
-    } else if (state === "BUILDING" && deployment.status !== "building") {
+      updateData.completed_at = new Date().toISOString();
+      if (deployment.status !== "cancelled") {
+        logMessage = "⚠️ Deployment canceled";
+        level = "warn";
+      }
+    } else if ((state === "BUILDING" || state === "INITIALIZING" || state === "QUEUED") && deployment.status !== "building") {
       newStatus = "building";
       logMessage = "⚙️ Deployment building...";
     }
 
-    // Update deployment in DB
-    const updateData: any = { status: newStatus };
-    if (state === "READY" && vercelData.url) {
-      updateData.deployment_url = `https://${vercelData.url}`;
-    }
+    updateData.status = newStatus;
 
-    await supabase
-      .from("deployments")
-      .update(updateData)
-      .eq("id", deploymentId);
+    await supabase.from("deployments").update(updateData).eq("id", deploymentId);
 
-    // Insert status change log if status changed
     if (logMessage) {
       await supabase.from("deployment_logs").insert({
         deployment_id: deploymentId,
         user_id: deployment.user_id,
         message: logMessage,
-        level: level
+        level,
       });
     }
 
-    return NextResponse.json({ 
-      success: true, 
+    return NextResponse.json({
+      success: true,
       state,
       status: newStatus,
-      deployment_url: updateData.deployment_url 
+      deployment_url: updateData.deployment_url || deployment.deployment_url,
     });
-
-  } catch (error: any) {
-    console.error("Polling error:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Polling error";
+    console.error("Polling error:", message);
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

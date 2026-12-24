@@ -1,19 +1,28 @@
 import { getSupabaseServer } from "@/lib/supabase-server";
+import { createClient } from "@supabase/supabase-js";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(
-  req: Request,
+  _req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id: deploymentId } = await params;
   const supabase = await getSupabaseServer();
 
-  // 1. Fetch deployment
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+  if (authError || !user) {
+    return new Response("Unauthorized", { status: 401 });
+  }
+
   const { data: deployment } = await supabase
     .from("deployments")
-    .select("vercel_deployment_id")
+    .select("vercel_deployment_id, user_id")
     .eq("id", deploymentId)
+    .eq("user_id", user.id)
     .single();
 
   if (!deployment || !deployment.vercel_deployment_id) {
@@ -22,73 +31,132 @@ export async function GET(
 
   const vercelId = deployment.vercel_deployment_id;
   const token = process.env.PIPELINE_VERCEL_TOKEN || process.env.PIPELINE_XR_VERCEL_TOKEN;
-  const teamIdStr = process.env.VERCEL_TEAM_ID ? `?teamId=${process.env.VERCEL_TEAM_ID}` : "";
+  if (!token) {
+    return new Response("Vercel API token not configured", { status: 500 });
+  }
 
-  // 2. Open SSE stream to Vercel
-  const response = await fetch(`https://api.vercel.com/v2/deployments/${vercelId}/events${teamIdStr}`, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: "application/x-ndjson",
-    },
-  });
+  const teamIdStr = process.env.VERCEL_TEAM_ID
+    ? `&teamId=${encodeURIComponent(process.env.VERCEL_TEAM_ID)}`
+    : "";
+
+  const response = await fetch(
+    `https://api.vercel.com/v2/deployments/${vercelId}/events?follow=1${teamIdStr}`,
+    {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/x-ndjson",
+      },
+    }
+  );
 
   if (!response.ok) {
     return new Response("Failed to fetch logs from Vercel", { status: response.status });
   }
 
-  // 3. Transform stream for SSE
+  const adminSupabase = createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_ROLE_KEY!,
+    { auth: { autoRefreshToken: false, persistSession: false } }
+  );
+
+  let aborted = false;
+
   const stream = new ReadableStream({
     async start(controller) {
       const reader = response.body?.getReader();
+      let closed = false;
+      const safeEnqueue = (chunk: string) => {
+        if (closed || aborted) return;
+        try {
+          controller.enqueue(chunk);
+        } catch {
+          closed = true;
+        }
+      };
+      const safeClose = () => {
+        if (closed) return;
+        closed = true;
+        try {
+          controller.close();
+        } catch {}
+      };
+
       if (!reader) {
-        controller.close();
+        safeClose();
         return;
       }
 
       const decoder = new TextDecoder();
       let buffer = "";
-
       let timeoutId: ReturnType<typeof setTimeout> | undefined;
 
       try {
-        // Fallback timeout: If no terminal state is received after 10 minutes,
-        // automatically mark as failed to prevent indefinite hanging.
         timeoutId = setTimeout(() => {
-          controller.enqueue(`data: ${JSON.stringify({ type: "status", state: "ERROR", message: "Timeout waiting for deployment logs" })}\n\n`);
-          try { reader?.cancel(); } catch (e) {}
+          safeEnqueue(
+            `data: ${JSON.stringify({
+              type: "status",
+              state: "ERROR",
+              message: "Timeout waiting for deployment logs",
+            })}\n\n`
+          );
+          try {
+            reader.cancel();
+          } catch {}
         }, 10 * 60 * 1000);
 
         while (true) {
           const { done, value } = await reader.read();
-          if (done) break;
+          if (done || closed || aborted) break;
 
           buffer += decoder.decode(value, { stream: true });
           const lines = buffer.split("\n");
-          buffer = lines.pop() || ""; // Keep the last incomplete line
+          buffer = lines.pop() || "";
 
           for (const line of lines) {
             if (!line.trim()) continue;
             try {
               const eventData = JSON.parse(line);
-              
-              if (eventData.type === "command" || eventData.type === "stdout" || eventData.type === "stderr") {
-                const sseData = {
-                  type: "log",
-                  text: eventData.payload.text || "",
-                  timestamp: eventData.payload.date || Date.now(),
-                };
-                controller.enqueue(`data: ${JSON.stringify(sseData)}\n\n`);
+              const text = eventData.payload?.text || eventData.text || "";
+
+              if (
+                text &&
+                ["command", "stdout", "stderr", "error", "delimiter"].includes(eventData.type)
+              ) {
+                const isError =
+                  eventData.type === "stderr" ||
+                  eventData.type === "error" ||
+                  /\b(error|failed|err!)\b/i.test(text);
+                safeEnqueue(
+                  `data: ${JSON.stringify({
+                    type: "log",
+                    text,
+                    level: isError ? "error" : "info",
+                    timestamp: eventData.payload?.date || eventData.created || Date.now(),
+                  })}\n\n`
+                );
               }
-              
-              if (eventData.type === "state" && (eventData.payload.value === "READY" || eventData.payload.value === "ERROR" || eventData.payload.value === "CANCELED")) {
-                const sseData = {
-                  type: "status",
-                  state: eventData.payload.value,
-                };
-                controller.enqueue(`data: ${JSON.stringify(sseData)}\n\n`);
+
+              const stateVal =
+                eventData.type === "state"
+                  ? eventData.payload?.value
+                  : eventData.type === "deployment-state"
+                  ? eventData.payload?.readyState
+                  : null;
+
+              if (stateVal === "READY" || stateVal === "ERROR" || stateVal === "CANCELED") {
+                const dbStatus =
+                  stateVal === "READY" ? "success" : stateVal === "ERROR" ? "failed" : "cancelled";
+                await adminSupabase
+                  .from("deployments")
+                  .update({ status: dbStatus, completed_at: new Date().toISOString() })
+                  .eq("id", deploymentId);
+
+                safeEnqueue(
+                  `data: ${JSON.stringify({ type: "status", state: stateVal })}\n\n`
+                );
               }
-            } catch (e) {
-              // ignore parse errors
+            } catch {
+              // ignore partial/malformed JSON lines
             }
           }
         }
@@ -96,9 +164,12 @@ export async function GET(
         console.error("Error reading log stream", error);
       } finally {
         if (timeoutId) clearTimeout(timeoutId);
-        controller.enqueue(`data: ${JSON.stringify({ type: "status", state: "ENDED" })}\n\n`);
-        controller.close();
+        safeEnqueue(`data: ${JSON.stringify({ type: "status", state: "ENDED" })}\n\n`);
+        safeClose();
       }
+    },
+    cancel() {
+      aborted = true;
     },
   });
 
@@ -106,7 +177,7 @@ export async function GET(
     headers: {
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-cache",
-      "Connection": "keep-alive",
+      Connection: "keep-alive",
     },
   });
 }

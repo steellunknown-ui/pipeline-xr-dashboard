@@ -20,7 +20,7 @@ export function FixChromeBlockingButton({ vercelProjectId, isVercelPreview }: { 
       toast.success("Done! URLs will now open in all browsers.");
       setFixed(true);
     } else {
-      toast.error("Failed to update Vercel settings. You may need to do it manually in Vercel Dashboard.");
+      toast.error("Failed to update preview access settings automatically.");
     }
     setLoading(false);
   }
@@ -32,8 +32,7 @@ export function FixChromeBlockingButton({ vercelProjectId, isVercelPreview }: { 
         <div className="text-sm">
           <p className="font-semibold mb-1">Seeing 'blocked' in Chrome?</p>
           <p className="opacity-90">
-            Vercel Deployment Protection blocks preview URLs in Chrome. 
-            <a href="https://vercel.com/docs/security/deployment-protection" target="_blank" rel="noopener noreferrer" className="underline ml-1 hover:text-yellow-700">Learn more</a>
+            Preview Access Protection may restrict browser embeds for preview URLs.
           </p>
         </div>
       </div>

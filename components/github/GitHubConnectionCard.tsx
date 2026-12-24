@@ -20,16 +20,16 @@ export function GitHubConnectionCard() {
   const router = useRouter();
   
 
-  useEffect(() => {
-    checkConnection();
-  }, []);
-
   const checkConnection = async () => {
     setLoading(true);
     const state = await getGitHubConnectionState();
     setConnectionState(state);
     setLoading(false);
   };
+
+  useEffect(() => {
+    checkConnection();
+  }, []);
 
   const handleConnect = async () => {
     try {

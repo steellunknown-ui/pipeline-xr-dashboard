@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase-server";
+import { createClient as createAdminClient } from "@supabase/supabase-js";
+import { decryptSecret } from "@/lib/crypto";
 import { Octokit } from "@octokit/rest";
 import crypto from "crypto";
 
@@ -66,9 +68,24 @@ export async function POST(
             }, { status: 401 });
         }
 
-        // Get GitHub access token from session
+        // Get GitHub access token from session or encrypted user_profiles fallback
         const { data: { session } } = await supabase.auth.getSession();
-        const githubToken = session?.provider_token;
+        let githubToken = session?.provider_token || null;
+        if (!githubToken) {
+            const adminClient = createAdminClient(
+                process.env.NEXT_PUBLIC_SUPABASE_URL!,
+                process.env.SUPABASE_SERVICE_ROLE_KEY!,
+                { auth: { autoRefreshToken: false, persistSession: false } }
+            );
+            const { data: profile } = await adminClient
+                .from("user_profiles")
+                .select("github_access_token")
+                .eq("id", user.id)
+                .maybeSingle();
+            if (profile?.github_access_token) {
+                githubToken = decryptSecret(profile.github_access_token);
+            }
+        }
 
         if (!githubToken) {
             return NextResponse.json({
@@ -99,7 +116,10 @@ export async function POST(
         // Create webhook using Octokit
         const octokit = new Octokit({ auth: githubToken });
 
-        const webhookUrl = `${process.env.NEXT_PUBLIC_APP_URL || 'https://api.pipelinexr.app'}/api/github/webhook`;
+        const reqBody = await request.json().catch(() => ({}));
+        const customUrl = typeof reqBody?.webhookUrl === "string" && reqBody.webhookUrl.trim() ? reqBody.webhookUrl.trim() : null;
+        const baseOrigin = process.env.NEXT_PUBLIC_APP_URL || request.nextUrl.origin;
+        const webhookUrl = customUrl || `${baseOrigin}/api/github/webhook`;
 
         try {
             const { data: webhook } = await octokit.repos.createWebhook({
@@ -338,7 +358,10 @@ export async function GET(
             }, { status: 404 });
         }
 
-        const webhookUrl = `${process.env.NEXT_PUBLIC_APP_URL || 'https://api.pipelinexr.app'}/api/github/webhook`;
+        const reqBody = await request.json().catch(() => ({}));
+        const customUrl = typeof reqBody?.webhookUrl === "string" && reqBody.webhookUrl.trim() ? reqBody.webhookUrl.trim() : null;
+        const baseOrigin = process.env.NEXT_PUBLIC_APP_URL || request.nextUrl.origin;
+        const webhookUrl = customUrl || `${baseOrigin}/api/github/webhook`;
 
         return NextResponse.json({
             success: true,

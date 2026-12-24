@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { sendOtpEmail } from '@/lib/sendEmail';
+import {
+  RATE_LIMIT_RULES,
+  checkRateLimit,
+  getClientIp,
+  rateLimitResponse,
+} from '@/lib/rate-limit';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -14,6 +20,16 @@ export async function POST(request: NextRequest) {
 
     if (!email) {
       return NextResponse.json({ error: 'Email is required' }, { status: 400 });
+    }
+
+    const normalizedEmail = String(email).trim().toLowerCase();
+    const ipCheck = checkRateLimit(getClientIp(request), RATE_LIMIT_RULES.otpPerIp);
+    if (!ipCheck.allowed) {
+      return rateLimitResponse(ipCheck, 'Too many verification code requests. Please wait before trying again.');
+    }
+    const emailCheck = checkRateLimit(normalizedEmail, RATE_LIMIT_RULES.otpPerEmail);
+    if (!emailCheck.allowed) {
+      return rateLimitResponse(emailCheck, 'A verification code was recently sent. Please wait before requesting another.');
     }
 
     // Generate 6-digit OTP
@@ -37,19 +53,14 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: `Failed to generate OTP: ${dbError.message}` }, { status: 500 });
     }
 
-    // Send OTP via email
-    console.log('=== OTP GENERATED ===');
-    console.log('Email:', email);
-    console.log('OTP Code:', otp);
-    console.log('Expires:', expiresAt);
-    console.log('====================');
-    
     const emailResult = await sendOtpEmail(email, otp);
 
     if (!emailResult.success) {
-      console.error('Email failed, but OTP is stored. Check logs above for OTP code.');
-      // Still return success since OTP is stored in DB
-      return NextResponse.json({ success: true, message: 'OTP generated (check server logs)' });
+      console.error('Failed to send OTP email:', emailResult.error);
+      return NextResponse.json(
+        { error: 'Failed to deliver OTP email. Please try again.' },
+        { status: 500 }
+      );
     }
 
     return NextResponse.json({ success: true, message: 'OTP sent successfully' });

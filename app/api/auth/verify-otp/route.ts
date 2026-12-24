@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { signScopedToken } from '@/lib/crypto';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -15,7 +16,6 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Email and OTP are required' }, { status: 400 });
     }
 
-    // Query the database for matching OTP
     const { data, error } = await supabase
       .from('reset_otps')
       .select('*')
@@ -31,7 +31,19 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Invalid or expired OTP' }, { status: 400 });
     }
 
-    return NextResponse.json({ success: true, message: 'OTP verified successfully' });
+    // Mark OTP as used immediately so it cannot be replayed
+    await supabase
+      .from('reset_otps')
+      .update({ used: true })
+      .eq('id', data.id);
+
+    const resetToken = signScopedToken({ purpose: 'password_reset', email, otpId: data.id }, 600);
+
+    return NextResponse.json({
+      success: true,
+      message: 'OTP verified successfully',
+      resetToken,
+    });
   } catch (error) {
     console.error('Verify OTP error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

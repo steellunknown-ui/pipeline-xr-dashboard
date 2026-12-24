@@ -30,6 +30,8 @@ import DeploymentExplanationPanel from "@/components/deployment/DeploymentExplan
 import { DeploymentAuditTimeline } from "@/components/deployment/DeploymentAuditTimeline";
 import { DeploymentReplayTimeline } from "@/components/deployment/DeploymentReplayTimeline";
 import { AIFixAssistant } from "@/components/deployment/AIFixAssistant";
+import { AIFixOnboardingModal, AI_FIX_GUIDE_STORAGE_KEY } from "@/components/deployment/AIFixOnboardingModal";
+import { formatLogsForCopy, isErrorLogLine } from "@/lib/log-copy";
 
 export default function DeploymentLogsPage() {
   const params = useParams();
@@ -40,6 +42,7 @@ export default function DeploymentLogsPage() {
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
   const [redeploying, setRedeploying] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [showPreflightCheck, setShowPreflightCheck] = useState(false);
   const [needsEnv, setNeedsEnv] = useState<"no" | "yes" | null>(null);
@@ -48,8 +51,11 @@ export default function DeploymentLogsPage() {
   const [addingEnv, setAddingEnv] = useState(false);
   const [showExplanation, setShowExplanation] = useState(false);
   const [showFailedPopup, setShowFailedPopup] = useState(false);
-  
-  const logsEndRef = useRef<HTMLDivElement>(null);
+  const [showAIFixOnboarding, setShowAIFixOnboarding] = useState(false);
+  const [showBuildJumpBtn, setShowBuildJumpBtn] = useState(false);
+
+  const buildTerminalRef = useRef<HTMLDivElement>(null);
+  const buildPinnedRef = useRef(true);
 
   useEffect(() => {
     fetchData();
@@ -77,47 +83,101 @@ export default function DeploymentLogsPage() {
   }, [deploymentId]);
 
   useEffect(() => {
-    if (!deployment || !deployment.vercel_deployment_id) return;
+    if (!deployment) return;
     if (deployment.status !== "pending" && deployment.status !== "building") return;
 
-    // 2. SSE for live logs and terminal updates
-    const eventSource = new EventSource(`/api/deployments/${deploymentId}/logs-stream`);
-
-    eventSource.onmessage = (e) => {
+    // 2. Active status & log sync polling (guarantees failed/success detection even without external webhooks)
+    let cancelled = false;
+    const pollStatus = async () => {
       try {
-        const data = JSON.parse(e.data);
-        
-        if (data.type === "log" && data.text) {
-          setLogs((prev) => [
-            ...prev,
-            {
-              id: Math.random().toString(),
-              deployment_id: deploymentId,
-              user_id: deployment.user_id,
-              log_text: data.text,
-              message: data.text,
-              level: "info",
-              created_at: new Date(data.timestamp).toISOString()
-            } as DeploymentLog
-          ]);
-        } else if (data.type === "status" && data.state) {
-          if (data.state === "READY" || data.state === "ERROR" || data.state === "CANCELED" || data.state === "ENDED") {
-             eventSource.close();
-             // Refetch final data to ensure consistency
-             fetchData();
+        const res = await fetch("/api/deploy", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ deploymentId }),
+        });
+        if (!res.ok || cancelled) return;
+        const sync = await res.json();
+        if (sync.status && sync.status !== deployment.status) {
+          fetchData();
+        } else if (!deployment.vercel_deployment_id) {
+          // Check if DeploymentEngine has stored vercel_deployment_id yet
+          const { data: latest } = await supabase
+            .from("deployments")
+            .select("vercel_deployment_id, status, deployment_url")
+            .eq("id", deploymentId)
+            .single();
+          if (latest && (latest.vercel_deployment_id || latest.status !== deployment.status)) {
+            setDeployment((prev: any) => (prev ? { ...prev, ...latest } : latest));
           }
         }
-      } catch (err) {}
+      } catch {
+        // retry on next tick
+      }
     };
 
+    const pollInterval = setInterval(pollStatus, 3000);
+    pollStatus();
+
+    // 3. SSE stream for real-time Vercel stdout/stderr logs once vercel_deployment_id exists
+    let eventSource: EventSource | null = null;
+    if (deployment.vercel_deployment_id) {
+      eventSource = new EventSource(`/api/deployments/${deploymentId}/logs-stream`);
+      eventSource.onmessage = (e) => {
+        try {
+          const data = JSON.parse(e.data);
+          if (data.type === "log" && data.text) {
+            setLogs((prev) => [
+              ...prev,
+              {
+                id: `${Date.now()}-${Math.random()}`,
+                deployment_id: deploymentId,
+                user_id: deployment.user_id,
+                log_text: data.text,
+                message: data.text,
+                level: data.level || "info",
+                created_at: new Date(data.timestamp || Date.now()).toISOString(),
+              } as DeploymentLog,
+            ]);
+          } else if (data.type === "status" && data.state) {
+            if (["READY", "ERROR", "CANCELED", "ENDED"].includes(data.state)) {
+              eventSource?.close();
+              fetchData();
+            }
+          }
+        } catch {
+          // ignore parse errors
+        }
+      };
+    }
+
     return () => {
-      eventSource.close();
+      cancelled = true;
+      clearInterval(pollInterval);
+      eventSource?.close();
     };
   }, [deployment?.vercel_deployment_id, deploymentId, deployment?.status]);
 
   useEffect(() => {
-    logsEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const el = buildTerminalRef.current;
+    if (!el || !buildPinnedRef.current) return;
+    el.scrollTop = el.scrollHeight;
   }, [logs]);
+
+  const handleBuildTerminalScroll = () => {
+    const el = buildTerminalRef.current;
+    if (!el) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+    buildPinnedRef.current = nearBottom;
+    setShowBuildJumpBtn(!nearBottom);
+  };
+
+  const jumpBuildTerminalToBottom = () => {
+    const el = buildTerminalRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    buildPinnedRef.current = true;
+    setShowBuildJumpBtn(false);
+  };
 
   // Auto-Open AI Explanation Panel on Failure
   useEffect(() => {
@@ -128,24 +188,29 @@ export default function DeploymentLogsPage() {
 
   const previousStatus = useRef<string | undefined>(undefined);
 
-  // Track status transitions — show failed popup when status becomes 'failed'
+  // Track status transitions — show Deployment Failed popup when failed
   useEffect(() => {
     if (!deployment?.status) return;
 
     const prev = previousStatus.current;
     const curr = deployment.status;
 
-    if (curr === 'failed' && prev !== 'failed' && prev !== undefined) {
-      setShowFailedPopup(true);
+    if (curr === 'failed') {
+      const alreadyAcked =
+        typeof window !== "undefined" &&
+        sessionStorage.getItem(`pxr_ack_fail_${deploymentId}`) === "1";
+      if ((prev !== 'failed' && prev !== undefined) || !alreadyAcked) {
+        setShowFailedPopup(true);
+      }
     }
 
-    if (curr === 'success' && prev !== 'success' && deployment.project_id) {
-      toast.success("Deployment successful! Redirecting...");
-      setTimeout(() => router.push(`/dashboard/projects/${deployment.project_id}`), 1500);
+    if (curr === 'success' && prev !== 'success') {
+      toast.success("Deployment successful! Redirecting to your live URL & performance hub...");
+      setTimeout(() => router.push(`/dashboard/deployments/${deploymentId}/success`), 1400);
     }
 
     previousStatus.current = curr;
-  }, [deployment?.status, deployment?.project_id, router]);
+  }, [deployment?.status, deploymentId, router]);
 
   async function fetchData() {
     setLoading(true);
@@ -254,6 +319,24 @@ export default function DeploymentLogsPage() {
     }
   }
 
+  async function handleCancelBuild() {
+    setCancelling(true);
+    try {
+      const res = await fetch(`/api/deployments/${deploymentId}/cancel`, { method: "POST" });
+      const data = await res.json();
+      if (data.success) {
+        toast.info("Build cancelled.");
+        fetchData();
+      } else {
+        toast.error(data.error || "Failed to cancel build");
+      }
+    } catch {
+      toast.error("Failed to cancel build");
+    } finally {
+      setCancelling(false);
+    }
+  }
+
 
 
   const getLevelColor = (level: string) => {
@@ -266,8 +349,14 @@ export default function DeploymentLogsPage() {
   };
 
   const formatLogMessage = (message: string) => {
-    // Basic syntax highlighting for terminal logs
-    let formatted = message
+    // Escape HTML entities first to prevent XSS from untrusted build logs
+    const escaped = message
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+
+    const formatted = escaped
       .replace(/(ERROR|Failed|ERR!|error:)/gi, '<span class="text-red-400 font-semibold">$1</span>')
       .replace(/(WARN|Warning|warn:)/gi, '<span class="text-yellow-400 font-semibold">$1</span>')
       .replace(/(success|Done|compiled successfully)/gi, '<span class="text-green-400 font-semibold">$1</span>')
@@ -310,6 +399,27 @@ export default function DeploymentLogsPage() {
           )}
         </div>
         <div className="flex items-center gap-2">
+          {(deployment?.status === 'building' || deployment?.status === 'pending') && (
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={handleCancelBuild}
+              disabled={cancelling}
+            >
+              <XCircle className="h-4 w-4 mr-2" />
+              {cancelling ? 'Cancelling...' : 'Cancel Build'}
+            </Button>
+          )}
+          {deployment?.status === 'success' && (
+            <Button
+              size="sm"
+              className="bg-green-600 hover:bg-green-700 text-white"
+              onClick={() => router.push(`/dashboard/deployments/${deploymentId}/success`)}
+            >
+              <CheckCircle2 className="h-4 w-4 mr-2" />
+              Live URL &amp; Performance
+            </Button>
+          )}
           <Button
             variant="outline"
             size="sm"
@@ -457,17 +567,33 @@ export default function DeploymentLogsPage() {
         <AIFixAssistant
           deploymentId={deploymentId}
           projectId={deployment.project_id}
+          projectSource={deployment.source}
           aiFixStatus={deployment.ai_fix_status}
+          terminalLogs={logs.map((l) => l.message).join("\n")}
+          onOpenGuide={() => setShowAIFixOnboarding(true)}
           onFixApplied={() => fetchData()}
         />
       )}
 
       {/* 3. Logs */}
+      {(() => {
+        const logEntries = logs.map((l) => ({ text: l.message, level: l.level }));
+        const errorLineCount = logEntries.filter((e) => isErrorLogLine(e)).length;
+        const copyTerminalLogs = (errorsOnly: boolean) => {
+          const { formatted, count } = formatLogsForCopy(logEntries, errorsOnly);
+          if (!count) {
+            toast.info(errorsOnly ? "No error lines found in logs" : "No logs to copy yet");
+            return;
+          }
+          navigator.clipboard.writeText(formatted);
+          toast.success(`Copied ${count} ${errorsOnly ? "error " : ""}line(s) with line numbers`);
+        };
+        return (
       <Card className="overflow-hidden border-zinc-800 bg-black/90 shadow-2xl backdrop-blur-xl relative group">
         <div className="absolute inset-0 bg-gradient-to-b from-white/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none" />
         
         {/* Terminal Header */}
-        <div className="flex items-center justify-between px-4 py-3 bg-zinc-900/80 border-b border-zinc-800">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-zinc-900/80 border-b border-zinc-800">
           <div className="flex items-center gap-2">
             <div className="flex gap-1.5 mr-4">
               <div className="w-3 h-3 rounded-full bg-red-500/80 border border-red-500/20" />
@@ -476,14 +602,54 @@ export default function DeploymentLogsPage() {
             </div>
             <Terminal className="h-4 w-4 text-zinc-400" />
             <span className="text-xs font-medium text-zinc-400 tracking-wider uppercase">Build Terminal</span>
+            <span className="text-[11px] text-zinc-500 ml-2">
+              {logs.length} lines · <span className={errorLineCount > 0 ? "text-red-400" : ""}>{errorLineCount} errors</span>
+            </span>
           </div>
-          <Badge variant="outline" className="bg-zinc-800 border-zinc-700 text-zinc-300 text-[10px]">
-            bash
-          </Badge>
+          <div className="flex flex-wrap items-center gap-2">
+            {showBuildJumpBtn && (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={jumpBuildTerminalToBottom}
+                className="h-6 text-[11px] px-2"
+              >
+                Jump to latest
+              </Button>
+            )}
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={logs.length === 0}
+              onClick={() => copyTerminalLogs(false)}
+              className="h-6 text-[11px] px-2 border-zinc-700 bg-zinc-800 text-zinc-200 hover:bg-zinc-700 gap-1"
+            >
+              <Copy className="w-3 h-3" /> Copy All ({logs.length})
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={errorLineCount === 0}
+              onClick={() => copyTerminalLogs(true)}
+              className="h-6 text-[11px] px-2 border-red-900/60 bg-red-950/40 text-red-300 hover:bg-red-900/50 gap-1"
+            >
+              <Copy className="w-3 h-3" /> Copy Errors ({errorLineCount})
+            </Button>
+            <Badge variant="outline" className="bg-zinc-800 border-zinc-700 text-zinc-300 text-[10px]">
+              bash
+            </Badge>
+          </div>
         </div>
 
         {/* Terminal Body */}
-        <div className="p-4 font-mono text-sm max-h-[600px] overflow-y-auto custom-scrollbar bg-black/40">
+        <div
+          ref={buildTerminalRef}
+          onScroll={handleBuildTerminalScroll}
+          className="p-4 font-mono text-sm max-h-[600px] overflow-y-auto custom-scrollbar bg-black/40"
+        >
           {loading && logs.length === 0 ? (
             <div className="space-y-2 animate-pulse">
               {Array.from({ length: 5 }).map((_, i) => (
@@ -500,8 +666,11 @@ export default function DeploymentLogsPage() {
             </div>
           ) : (
             <div className="space-y-1">
-              {logs.map((log) => (
-                <div key={log.id} className="flex gap-4 hover:bg-white/5 px-2 py-0.5 -mx-2 rounded transition-colors group/line">
+              {logs.map((log, idx) => (
+                <div key={log.id} className="flex gap-3 hover:bg-white/5 px-2 py-0.5 -mx-2 rounded transition-colors group/line">
+                  <span className="text-zinc-600 text-[11px] mt-0.5 select-none w-10 flex-shrink-0 text-right">
+                    {idx + 1}
+                  </span>
                   <span className="text-zinc-600 text-[11px] mt-0.5 select-none w-16 flex-shrink-0">
                     {new Date(log.created_at).toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })}
                   </span>
@@ -512,9 +681,11 @@ export default function DeploymentLogsPage() {
               ))}
             </div>
           )}
-          <div ref={logsEndRef} className="h-4" />
+          <div className="h-4" />
         </div>
       </Card>
+        );
+      })()}
 
       {/* 4. Failure / Success panels (deployment info) */}
       {deployment && (
@@ -547,33 +718,66 @@ export default function DeploymentLogsPage() {
         onClose={() => setShowExplanation(false)}
       />
 
-      {/* Deployment Failed Popup */}
+      {/* Popup #1: Deployment Failed with Real Reason */}
       <AlertDialog open={showFailedPopup} onOpenChange={setShowFailedPopup}>
-        <AlertDialogContent className="bg-zinc-50 dark:bg-zinc-950 border dark:border-zinc-800">
+        <AlertDialogContent className="bg-background text-foreground border border-border max-w-lg">
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2 text-red-600 dark:text-red-500">
               <AlertCircle className="h-5 w-5" />
               Deployment Failed
             </AlertDialogTitle>
-            <AlertDialogDescription>
-              The deployment encountered an error during the build process.
-              {deployment?.error && (
-                <div className="mt-4 p-3 bg-red-500/10 border border-red-500/20 rounded-md text-red-600 dark:text-red-400 font-mono text-sm break-all">
-                  {deployment.error}
+            <AlertDialogDescription asChild>
+              <div className="space-y-3 text-sm text-muted-foreground">
+                <p>
+                  Your deployment failed during the build step. Here is the exact error reported from the build logs:
+                </p>
+                <div className="p-3 bg-red-500/10 border border-red-500/20 rounded-md text-red-600 dark:text-red-400 font-mono text-xs max-h-48 overflow-y-auto whitespace-pre-wrap break-words">
+                  {deployment?.error_message ||
+                    deployment?.error ||
+                    logs
+                      .filter((l) => l.level === "error")
+                      .slice(-5)
+                      .map((l) => l.message)
+                      .join("\n") ||
+                    "Build exited with an error. Inspect the build terminal below or open the AI Agent to diagnose."}
                 </div>
-              )}
+              </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogAction 
-              onClick={() => setShowFailedPopup(false)} 
+            <AlertDialogAction
+              onClick={() => {
+                setShowFailedPopup(false);
+                if (typeof window !== "undefined") {
+                  sessionStorage.setItem(`pxr_ack_fail_${deploymentId}`, "1");
+                  const skipGuide = localStorage.getItem(AI_FIX_GUIDE_STORAGE_KEY) === "true";
+                  if (!skipGuide) {
+                    setShowAIFixOnboarding(true);
+                  } else {
+                    document
+                      .getElementById("ai-fix-agent-card")
+                      ?.scrollIntoView({ behavior: "smooth", block: "center" });
+                  }
+                }
+              }}
               className="bg-red-600 hover:bg-red-700 text-white"
             >
-              OK
+              I Understand
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* Popup #2: Fix with AI Agent Onboarding Guide */}
+      <AIFixOnboardingModal
+        open={showAIFixOnboarding}
+        onOpenChange={setShowAIFixOnboarding}
+        onStartFixing={() => {
+          document
+            .getElementById("ai-fix-agent-card")
+            ?.scrollIntoView({ behavior: "smooth", block: "center" });
+        }}
+      />
 
     </div>
   );

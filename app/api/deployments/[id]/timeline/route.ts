@@ -1,275 +1,228 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase-server";
-import { inferSourceFromDeployment } from "@/lib/deployment-source";
-import { analyzeDeploymentDecisions } from "@/lib/decision-intelligence";
-import { DecisionOption } from "@/lib/types/deployment-actions";
-import { analyzeProvenance, type Provenance } from "@/lib/provenance-analyzer";
-import { analyzeDeploymentTrustSignals, type TrustSignals } from "@/lib/trust-signals";
-import { analyzeDeploymentBenchmark, type BenchmarkResult } from "@/lib/deployment-benchmark";
-import { analyzeDeploymentChangeImpact, type ChangeImpact } from "@/lib/change-impact";
-import { deriveLineage } from "@/lib/deployment-lineage";
-import { analyzeEnvDrift, getLastSuccessfulDeploymentDate } from "@/lib/env-drift";
-import { deriveFreezeStatus } from "@/lib/deployment-freeze";
-import { deriveDeploymentAttribution, type DeploymentAttribution } from "@/lib/deployment-attribution";
-import { deriveDeploymentSummary } from "@/lib/deployment-summary";
-import { deriveDeploymentMemory } from "@/lib/deployment-memory";
-import { deriveDeploymentPrediction } from "@/lib/deployment-prediction";
-import { deriveDeploymentConfidence } from "@/lib/deployment-confidence";
-import { deriveOperatorState } from "@/lib/deployment-operator-state";
-import { deriveDeploymentFocusLevel } from "@/lib/deployment-focus-level";
-import { deriveDeploymentIntent } from "@/lib/deployment-intent";
+import { getSupabaseServer } from "@/lib/supabase-server";
 
-export const dynamic = 'force-dynamic';
+export const dynamic = "force-dynamic";
+
+interface TimelineStage {
+  key: string;
+  name: string;
+  status: "completed" | "active" | "failed" | "pending";
+  detail?: string;
+  timestamp?: string | null;
+  durationSeconds?: number | null;
+}
+
+function findLogTime(
+  logs: Array<{ message: string; created_at: string }>,
+  pattern: RegExp
+): { message: string; created_at: string } | null {
+  return logs.find((l) => pattern.test(l.message)) || null;
+}
+
+function secondsBetween(start?: string | null, end?: string | null): number | null {
+  if (!start || !end) return null;
+  const diff = Math.round((new Date(end).getTime() - new Date(start).getTime()) / 1000);
+  return diff >= 0 ? diff : null;
+}
 
 export async function GET(
-  request: NextRequest,
+  _request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const { id: deploymentId } = await params;
-    const supabase = await createClient();
+    const supabase = await getSupabaseServer();
 
-    // Ensure user is authenticated for RLS to work properly
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) {
-      return NextResponse.json({
-        success: false,
-        error: "Unauthorized"
-      }, { status: 401 });
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
+    if (authError || !user) {
+      return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
     }
 
-    // Get deployment data
     const { data: deployment, error } = await supabase
       .from("deployments")
-      .select("id, status, created_at, started_at, completed_at, source, user_id, project_id, rollback_from_deployment_id")
+      .select(
+        "id, status, created_at, started_at, completed_at, source, branch, environment, error_message, deployment_url, alias_url, user_id, project_id, projects(name, framework, source_type)"
+      )
       .eq("id", deploymentId)
+      .eq("user_id", user.id)
       .single();
 
     if (error || !deployment) {
-      return NextResponse.json({
-        success: false,
-        error: "Deployment not found"
-      }, { status: 200 });
+      return NextResponse.json(
+        { success: false, error: "Deployment not found" },
+        { status: 404 }
+      );
     }
 
-    // Calculate timeline stages
-    const now = new Date();
-    const createdAt = new Date(deployment.created_at);
-    const startedAt = deployment.started_at ? new Date(deployment.started_at) : null;
-    const completedAt = deployment.completed_at ? new Date(deployment.completed_at) : null;
+    const project = Array.isArray(deployment.projects)
+      ? deployment.projects[0]
+      : deployment.projects;
 
-    // Calculate elapsed time
-    const endTime = completedAt || now;
-    const elapsedSeconds = Math.floor((endTime.getTime() - createdAt.getTime()) / 1000);
+    const { data: logRows } = await supabase
+      .from("deployment_logs")
+      .select("message, level, created_at")
+      .eq("deployment_id", deploymentId)
+      .order("created_at", { ascending: true })
+      .limit(200);
 
-    // Determine current stage
-    let currentStage = "queued";
-    if (deployment.status === "building" || deployment.status === "in_progress") {
-      currentStage = "building";
-    } else if (deployment.status === "success" || deployment.status === "completed") {
-      currentStage = "completed";
-    } else if (deployment.status === "failed") {
-      currentStage = "failed";
-    }
+    const logs = (logRows || []).map((l) => ({
+      message: String(l.message || ""),
+      level: String(l.level || "info"),
+      created_at: String(l.created_at || deployment.created_at),
+    }));
 
-    // Build stages array
-    const stages = [];
+    const source =
+      deployment.source === "zip" || project?.source_type === "zip" ? "zip" : "github";
+    const status = String(deployment.status || "pending");
+    const isFailed = status === "failed";
+    const isSuccess = status === "success" || status === "completed";
+    const isBuilding = status === "building" || status === "in_progress";
 
-    // Queued stage
-    const queuedDuration = startedAt
-      ? Math.floor((startedAt.getTime() - createdAt.getTime()) / 1000)
-      : (currentStage === "queued" ? elapsedSeconds : null);
+    const endTimestamp =
+      deployment.completed_at ||
+      (logs.length > 0 ? logs[logs.length - 1].created_at : new Date().toISOString());
+    const elapsedSeconds = secondsBetween(
+      deployment.started_at || deployment.created_at,
+      isSuccess || isFailed ? endTimestamp : new Date().toISOString()
+    );
+
+    const sourceLog = findLogTime(
+      logs,
+      /(Packaged \d+|Downloading uploaded|Fetching |Initiating Pipeline XR)/i
+    );
+    const envLog = findLogTime(logs, /(Synced environment variables|Syncing \d+ encrypted)/i);
+    const installLog = findLogTime(logs, /(Installing dependencies|added \d+ packages)/i);
+    const buildLog = findLogTime(
+      logs,
+      /(Running "npm run build"|Creating an optimized production build|next build)/i
+    );
+    const compiledLog = findLogTime(logs, /Compiled successfully/i);
+    const failLog =
+      findLogTime(logs, /(SecurityFatalError|ETARGET|ERESOLVE|Build error occurred|Deployment failed)/i) ||
+      [...logs].reverse().find((l) => l.level === "error") ||
+      null;
+
+    const stages: TimelineStage[] = [];
+
+    // 1. Queued
+    stages.push({
+      key: "queued",
+      name: "Queued",
+      status: "completed",
+      detail:
+        source === "zip"
+          ? "Uploaded folder / .ZIP received"
+          : `Triggered from ${deployment.branch || "main"}`,
+      timestamp: deployment.created_at,
+      durationSeconds: secondsBetween(deployment.created_at, deployment.started_at),
+    });
+
+    // 2. Source & Env Sync
+    const sourceStatus: TimelineStage["status"] = sourceLog
+      ? "completed"
+      : isBuilding
+      ? "active"
+      : isFailed
+      ? "failed"
+      : "pending";
+    stages.push({
+      key: "source",
+      name: source === "zip" ? "Unpack Archive" : "Fetch Repo",
+      status: sourceStatus,
+      detail: envLog
+        ? "Files loaded & encrypted .env synced"
+        : sourceLog
+        ? sourceLog.message.replace(/^[^\w]+/, "").slice(0, 56)
+        : "Waiting for source files",
+      timestamp: sourceLog?.created_at || deployment.started_at || null,
+    });
+
+    // 3. Install Dependencies
+    let installStatus: TimelineStage["status"] = "pending";
+    if (buildLog || isSuccess) installStatus = "completed";
+    else if (installLog && isBuilding) installStatus = "active";
+    else if (installLog && isFailed) installStatus = "failed";
+    else if (sourceLog && isBuilding) installStatus = "active";
+    else if (sourceLog && isFailed && !buildLog) installStatus = "failed";
 
     stages.push({
-      name: "queued",
-      status: currentStage === "queued" ? "active" : "completed",
-      duration: queuedDuration
+      key: "install",
+      name: "Install",
+      status: installStatus,
+      detail: installLog
+        ? installLog.message.replace(/^[^\w]+/, "").slice(0, 56)
+        : buildLog
+        ? "Dependencies ready"
+        : installStatus === "failed"
+        ? "Stopped during install"
+        : "Waiting to install packages",
+      timestamp: installLog?.created_at || null,
     });
 
-    // Building stage
-    if (startedAt || currentStage !== "queued") {
-      const buildingStart = startedAt || createdAt;
-      const buildingEnd = completedAt || (currentStage === "building" ? now : buildingStart);
-      const buildingDuration = Math.floor((buildingEnd.getTime() - buildingStart.getTime()) / 1000);
+    // 4. Build & Verify
+    let buildStatus: TimelineStage["status"] = "pending";
+    if (isSuccess) buildStatus = "completed";
+    else if (isFailed && buildLog) buildStatus = "failed";
+    else if (buildLog && isBuilding) buildStatus = "active";
 
-      stages.push({
-        name: "building",
-        status: currentStage === "building" ? "active" :
-          (currentStage === "queued" ? "pending" : "completed"),
-        duration: currentStage === "queued" ? undefined : buildingDuration
-      });
-    }
-
-    // Final stage (success/failed)
-    if (completedAt) {
-      const finalStage = deployment.status === "failed" ? "failed" : "completed";
-      stages.push({
-        name: finalStage,
-        status: "completed",
-        duration: 0
-      });
-    } else if (currentStage !== "queued" && currentStage !== "building") {
-      stages.push({
-        name: currentStage,
-        status: "active"
-      });
-    }
-
-    // STEP 6.3.2: Add decision intelligence for building/pending deployments
-    const decisionOptions: DecisionOption[] = await analyzeDeploymentDecisions(deployment);
-
-    // STEP 6.4: Add provenance analysis
-    const provenance: Provenance | null = await analyzeProvenance(deployment);
-
-    // PRIORITY 8.1: Add trust signals
-    const trustSignals: TrustSignals | null = await analyzeDeploymentTrustSignals(deploymentId);
-
-    // PRIORITY 8.2: Add benchmark analysis
-    const { data: recentDeployments } = await supabase
-      .from('deployments')
-      .select('*')
-      .eq('project_id', deployment.project_id)
-      .neq('id', deploymentId)
-      .order('created_at', { ascending: false })
-      .limit(10);
-
-    const benchmark: BenchmarkResult | null = analyzeDeploymentBenchmark(
-      deployment,
-      recentDeployments || []
-    );
-
-    // PRIORITY 8.3: Add change impact analysis
-    const previousDeployment = recentDeployments?.[0] || null;
-    const changeImpact: ChangeImpact = analyzeDeploymentChangeImpact(
-      deployment,
-      previousDeployment,
-      recentDeployments || []
-    );
-
-    // PRIORITY 11.2: Add environment drift analysis
-    const projectId = deployment.project_id;
-    let envDrift = null;
-    if (projectId) {
-      const lastSuccessDate = await getLastSuccessfulDeploymentDate(projectId, deploymentId);
-      envDrift = await analyzeEnvDrift(projectId, lastSuccessDate);
-    }
-
-    // PRIORITY 12.2: Add deployment attribution
-    const { data: auditLogs } = await supabase
-      .from('deployment_audit_logs')
-      .select('actor_type, actor_label, metadata')
-      .eq('deployment_id', deploymentId)
-      .order('created_at', { ascending: false })
-      .limit(1);
-
-    // Fetch project for auto_deploy_branch
-    const { data: project } = await supabase
-      .from('projects')
-      .select('auto_deploy_branch')
-      .eq('id', projectId)
-      .single();
-
-    const latestAudit = auditLogs?.[0] || null;
-    const autoDeployEnabled = !!project?.auto_deploy_branch;
-    const deploymentSource = deployment.source || inferSourceFromDeployment(deployment);
-
-    const attribution: DeploymentAttribution | null = deriveDeploymentAttribution({
-      deployment: {
-        source: deploymentSource,
-        rollback_from_deployment_id: deployment.rollback_from_deployment_id,
-      },
-      audit: latestAudit ? {
-        actor_type: latestAudit.actor_type,
-        actor_label: latestAudit.actor_label,
-        metadata: latestAudit.metadata as Record<string, unknown> | null,
-      } : null,
-      autoDeployEnabled,
+    stages.push({
+      key: "build",
+      name: "Build",
+      status: buildStatus,
+      detail: compiledLog && isSuccess
+        ? compiledLog.message.replace(/^[^\w]+/, "").slice(0, 56)
+        : compiledLog && isFailed
+        ? "Compiled, then stopped at check"
+        : buildStatus === "failed"
+        ? "Build exited with error"
+        : buildLog
+        ? "Compiling production bundle"
+        : "Waiting for build step",
+      timestamp: buildLog?.created_at || null,
     });
 
-    const summary = deriveDeploymentSummary({
-      deployment: { ...deployment, currentStage },
-      attribution,
-      lineage: deriveLineage(deployment),
-      trustSignals,
-      decisionOptions
-    });
-
-    const memory = deriveDeploymentMemory({
-      deployments: [{ ...deployment, currentStage }, ...(recentDeployments || [])]
-    });
-
-    const prediction = deriveDeploymentPrediction({
-      deployment: { ...deployment, currentStage },
-      recentDeployments: recentDeployments || [],
-      memory,
-      trustSignals,
-      envDrift,
-      attribution
-    });
-
-    const confidenceCalibration = deriveDeploymentConfidence({
-      deployment: { ...deployment, currentStage },
-      recentDeployments: recentDeployments || [],
-      memory,
-      trustSignals,
-      prediction
-    });
-
-    const operatorState = deriveOperatorState({
-      deployment: { ...deployment, currentStage },
-      prediction,
-      confidence: confidenceCalibration,
-      freeze: deriveFreezeStatus({ status: deployment.status }),
-      lineage: deriveLineage(deployment)
-    });
-
-    const focusLevel = deriveDeploymentFocusLevel({
-      deployment: { ...deployment, currentStage },
-      prediction,
-      trustSignals,
-      confidenceCalibration,
-      operatorState,
-      envDrift,
-      memory
-    });
-
-    const deploymentIntent = deriveDeploymentIntent({
-      currentDeployment: { status: deployment.status, source: deployment.source },
-      previousDeployment: previousDeployment ? { status: previousDeployment.status } : null,
-      envOutdated: envDrift ? (envDrift.added.length > 0 || envDrift.removed.length > 0) : false,
-      lineage: deriveLineage(deployment)
+    // 5. Final Result
+    const liveUrl = deployment.alias_url || deployment.deployment_url || null;
+    stages.push({
+      key: "result",
+      name: isFailed ? "Failed" : "Live",
+      status: isSuccess ? "completed" : isFailed ? "failed" : "pending",
+      detail: isSuccess
+        ? liveUrl
+          ? "Live URL ready"
+          : "Published successfully"
+        : isFailed
+        ? (deployment.error_message || failLog?.message || "Build stopped — check Explain or AI Fix")
+            .replace(/^[^\w]+/, "")
+            .slice(0, 64)
+        : "Waiting for completion",
+      timestamp: deployment.completed_at || (isFailed ? failLog?.created_at : null) || null,
     });
 
     return NextResponse.json({
       success: true,
       deploymentId,
-      status: deployment.status,
-      currentStage,
+      status,
+      source,
+      framework: project?.framework || null,
+      branch: deployment.branch || null,
+      environment: deployment.environment || "production",
       elapsedSeconds,
+      totalLogLines: logs.length,
+      errorLogLines: logs.filter((l) => l.level === "error").length,
       stages,
-      source: deployment.source || inferSourceFromDeployment(deployment),
-      decisionOptions,
-      provenance,
-      trustSignals,
-      benchmark,
-      changeImpact,
-      lineage: deriveLineage(deployment),
-      envDrift,
-      freeze: deriveFreezeStatus({ status: deployment.status }),
-      attribution,
-      summary,
-      memory,
-      prediction,
-      confidenceCalibration,
-      operatorState,
-      focusLevel,
-      deploymentIntent,
-    }, { status: 200 });
-
-  } catch (error) {
-    return NextResponse.json({
-      success: false,
-      error: "Failed to get deployment timeline"
-    }, { status: 200 });
+    });
+  } catch (err: unknown) {
+    console.error("[Timeline API Error]:", err);
+    return NextResponse.json(
+      {
+        success: false,
+        error: err instanceof Error ? err.message : "Failed to load timeline",
+      },
+      { status: 500 }
+    );
   }
 }

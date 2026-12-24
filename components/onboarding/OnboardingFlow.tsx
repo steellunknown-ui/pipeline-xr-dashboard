@@ -49,7 +49,7 @@ const slides = [
     title: "Real Deployments. Real Logs.",
     subtitle: "Watch your app go live",
     description:
-      "One click triggers a full Vercel deployment. Watch live logs stream in real time. If something breaks, our AI reads every log line and tells you exactly what to fix.",
+      "One click triggers a full Pipeline XR cloud build. Watch live logs stream in real time. If something breaks, our AI reads every log line and tells you exactly what to fix.",
     visual: "deploy",
   },
   {
@@ -97,7 +97,7 @@ const VisualMockup = ({ type }: { type: string }) => {
       <div className="w-full h-48 rounded-xl bg-gradient-to-br from-emerald-950 to-teal-950 border border-emerald-800/40 overflow-hidden p-4 space-y-2">
         {[
           { key: "NEXT_PUBLIC_API_URL", value: "https://api.ex..." },
-          { key: "DATABASE_URL", value: "postgresql://••••••" },
+          { key: "SERVICE_CONNECTION_URI", value: "encrypted://••••••" },
           { key: "OPENAI_API_KEY", value: "sk-••••••••••••" },
         ].map((env, i) => (
           <div key={i} className="flex items-center justify-between bg-emerald-900/40 rounded-lg px-3 py-2 border border-emerald-800/20">

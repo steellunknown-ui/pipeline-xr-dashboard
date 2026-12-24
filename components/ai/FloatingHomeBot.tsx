@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { MessageCircle } from "lucide-react";
+import { Compass } from "lucide-react";
 import { HomeAssistantWindow } from "./HomeAssistantWindow";
 
 export function FloatingHomeBot() {
@@ -9,49 +9,22 @@ export function FloatingHomeBot() {
 
   return (
     <>
-      <div className="fixed bottom-6 right-6 z-50 flex flex-col items-center gap-2">
+      <div className="fixed bottom-6 right-6 z-50 flex flex-col items-end gap-1.5">
         <button
+          type="button"
           onClick={() => setOpen(true)}
-          className="group relative h-16 w-16 rounded-full bg-gradient-to-br from-zinc-800 via-zinc-700 to-zinc-900 dark:from-zinc-800 dark:via-zinc-700 dark:to-zinc-900 shadow-2xl transition-all duration-300 hover:scale-105 animate-float border border-zinc-600/50 dark:border-zinc-600/50"
+          aria-label="Open PipelineBot"
+          className="group relative flex h-14 items-center gap-2.5 rounded-full border border-zinc-800 bg-zinc-950 pl-4 pr-5 text-white shadow-xl transition-transform duration-200 hover:-translate-y-0.5 hover:bg-zinc-900 active:scale-95 dark:border-zinc-200 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-100"
         >
-          {/* Silver glow effect */}
-          <div className="absolute inset-0 rounded-full bg-gradient-to-br from-zinc-400 to-zinc-600 dark:from-zinc-400 dark:to-zinc-600 opacity-30 blur-xl group-hover:opacity-50 transition-opacity" />
-          
-          {/* AI Logo */}
-          <div className="relative flex h-full w-full items-center justify-center">
-            <svg className="h-8 w-8" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-              <path d="M12 2L2 7L12 12L22 7L12 2Z" className="fill-zinc-400 dark:fill-zinc-500" />
-              <path d="M2 17L12 22L22 17" className="stroke-zinc-700 dark:stroke-zinc-200" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-              <path d="M2 12L12 17L22 12" className="stroke-zinc-700 dark:stroke-zinc-200" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-              <circle cx="12" cy="7" r="2" className="fill-zinc-800 dark:fill-white" />
-            </svg>
-          </div>
+          <span className="relative flex h-7 w-7 items-center justify-center rounded-full bg-white/10 dark:bg-zinc-950/10">
+            <Compass className="h-4 w-4" />
+            <span className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full border border-zinc-950 bg-emerald-400 dark:border-white" />
+          </span>
+          <span className="text-[13px] font-semibold tracking-tight">Ask PipelineBot</span>
         </button>
-        
-        {/* Label */}
-        <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400 animate-fade-in">
-          Ask PipelineBot
-        </span>
       </div>
 
       <HomeAssistantWindow open={open} onOpenChange={setOpen} />
-
-      <style jsx global>{`
-        @keyframes float {
-          0%, 100% { transform: translateY(0px); }
-          50% { transform: translateY(-8px); }
-        }
-        @keyframes fade-in {
-          from { opacity: 0; }
-          to { opacity: 1; }
-        }
-        .animate-float {
-          animation: float 3s ease-in-out infinite;
-        }
-        .animate-fade-in {
-          animation: fade-in 0.5s ease-in;
-        }
-      `}</style>
     </>
   );
 }

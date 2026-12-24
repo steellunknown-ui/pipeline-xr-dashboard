@@ -31,8 +31,18 @@ export async function getRepoTree(token: string, owner: string, repo: string, re
   return res.json();
 }
 
-export async function getFileContent(token: string, owner: string, repo: string, path: string) {
-  const res = await githubFetch(token, `https://api.github.com/repos/${owner}/${repo}/contents/${path}`);
+export async function getFileContent(
+  token: string,
+  owner: string,
+  repo: string,
+  path: string,
+  ref?: string
+) {
+  const refQ = ref ? `?ref=${encodeURIComponent(ref)}` : "";
+  const res = await githubFetch(
+    token,
+    `https://api.github.com/repos/${owner}/${repo}/contents/${path}${refQ}`
+  );
   if (!res.ok) {
     const text = await res.text().catch(() => '');
     throw new Error(`Failed to fetch file content: ${path} (Status ${res.status}) - ${text}`);
@@ -83,13 +93,26 @@ export async function createCommit(token: string, owner: string, repo: string, m
   return (await res.json()).sha;
 }
 
-export async function updateBranchRef(token: string, owner: string, repo: string, branch: string, commitSha: string) {
+export async function updateBranchRef(
+  token: string,
+  owner: string,
+  repo: string,
+  branch: string,
+  commitSha: string,
+  force = false
+) {
   const res = await githubFetch(token, `https://api.github.com/repos/${owner}/${repo}/git/refs/heads/${branch}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ sha: commitSha, force: true }),
+    body: JSON.stringify({ sha: commitSha, force }),
   });
-  if (!res.ok) throw new Error("Failed to update branch ref");
+  if (!res.ok) {
+    const errText = await res.text().catch(() => res.statusText);
+    if (res.status === 422 || res.status === 409) {
+      throw new Error(`FAST_FORWARD_CONFLICT: Branch '${branch}' received newer commits. Pull/merge required (${errText})`);
+    }
+    throw new Error(`Failed to update branch ref (${res.status}): ${errText}`);
+  }
   return res.json();
 }
 
@@ -99,7 +122,10 @@ export async function createBranch(token: string, owner: string, repo: string, b
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ref: `refs/heads/${branchName}`, sha: commitSha }),
   });
-  if (!res.ok) throw new Error("Failed to create branch");
+  if (!res.ok) {
+    const errText = await res.text().catch(() => res.statusText);
+    throw new Error(`Failed to create branch (${res.status}): ${errText}`);
+  }
   return res.json();
 }
 
@@ -109,6 +135,32 @@ export async function createPullRequest(token: string, owner: string, repo: stri
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ title, body, head, base }),
   });
-  if (!res.ok) throw new Error("Failed to create pull request");
+  if (!res.ok) {
+    const errText = await res.text().catch(() => res.statusText);
+    throw new Error(`Failed to create pull request (${res.status}): ${errText}`);
+  }
+  return res.json();
+}
+
+export async function mergePullRequest(
+  token: string,
+  owner: string,
+  repo: string,
+  pullNumber: number,
+  commitTitle?: string,
+  mergeMethod: "merge" | "squash" | "rebase" = "squash"
+) {
+  const res = await githubFetch(token, `https://api.github.com/repos/${owner}/${repo}/pulls/${pullNumber}/merge`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      commit_title: commitTitle || `fix: merge verified AI patch (#${pullNumber})`,
+      merge_method: mergeMethod,
+    }),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => res.statusText);
+    throw new Error(`Failed to merge PR #${pullNumber} (${res.status}): ${errText}`);
+  }
   return res.json();
 }

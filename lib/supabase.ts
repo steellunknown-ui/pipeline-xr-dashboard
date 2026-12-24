@@ -12,14 +12,15 @@ import { createClient } from '@supabase/supabase-js'
 // Force IPv4 for Node.js fetch/undici timeouts connecting to Supabase
 // We check if process is defined (runs on server)
 if (typeof process !== 'undefined' && process.versions && process.versions.node) {
-    try {
-        const dns = require('node:dns');
-        if (typeof dns.setDefaultResultOrder === 'function') {
-            dns.setDefaultResultOrder('ipv4first');
-        }
-    } catch (e) {
-        // Ignore in edge/browser
-    }
+    import('node:dns')
+        .then((dns) => {
+            if (typeof dns.setDefaultResultOrder === 'function') {
+                dns.setDefaultResultOrder('ipv4first');
+            }
+        })
+        .catch(() => {
+            // Ignore in edge/browser
+        });
 }
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!

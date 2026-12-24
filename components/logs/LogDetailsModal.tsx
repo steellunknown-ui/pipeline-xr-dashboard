@@ -30,7 +30,7 @@ const logAnalysis = {
     impact: 'Application will fail to start and cannot connect to the database, causing complete service failure.',
     solutions: [
       'Add DATABASE_URL to your environment variables in the deployment settings',
-      'Verify the database connection string format: postgresql://user:password@host:port/database',
+      'Verify the database connection string environment variable and credentials',
       'Check if the database server is accessible from the deployment environment',
       'Ensure the environment variable name matches exactly (case-sensitive)'
     ],

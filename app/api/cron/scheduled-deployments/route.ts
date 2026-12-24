@@ -1,9 +1,28 @@
 import { NextResponse } from "next/server";
-import { getSupabaseServer } from "@/lib/supabase-server";
+import { createClient } from "@supabase/supabase-js";
+import crypto from "crypto";
 
 export async function GET(request: Request) {
   try {
-    const supabase = await getSupabaseServer();
+    const cronSecret = process.env.CRON_SECRET;
+    const authHeader = request.headers.get("authorization");
+    if (cronSecret) {
+      const expected = `Bearer ${cronSecret}`;
+      const provided = authHeader || "";
+      const a = Buffer.from(provided);
+      const b = Buffer.from(expected);
+      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      }
+    } else if (process.env.NODE_ENV === "production") {
+      return NextResponse.json({ error: "CRON_SECRET not configured" }, { status: 500 });
+    }
+
+    const supabase = createClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.SUPABASE_SERVICE_ROLE_KEY!,
+      { auth: { autoRefreshToken: false, persistSession: false } }
+    );
     
     // Find scheduled deployments that are due
     const { data: dueDeployments, error: fetchError } = await supabase
@@ -32,7 +51,7 @@ export async function GET(request: Request) {
       return NextResponse.json({ message: "No scheduled deployments due." });
     }
 
-    const vercelToken = process.env.PIPELINE_VERCEL_TOKEN;
+    const vercelToken = process.env.PIPELINE_VERCEL_TOKEN || process.env.PIPELINE_XR_VERCEL_TOKEN;
     const teamId = process.env.VERCEL_TEAM_ID;
     
     let processedCount = 0;

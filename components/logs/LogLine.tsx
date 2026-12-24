@@ -37,7 +37,7 @@ export const LogLine = memo(({ log, className, onClick }: LogLineProps) => {
     <div
       className={cn(
         'flex items-start gap-3 p-3 border-l-2 font-mono text-sm transition-all cursor-pointer',
-        'hover:bg-muted/70 hover:shadow-sm hover:scale-[1.01] active:scale-[0.99]',
+        'hover:bg-muted/70 hover:shadow-sm',
         logLevelBg[log.level],
         className
       )}

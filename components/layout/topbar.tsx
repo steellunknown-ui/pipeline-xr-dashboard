@@ -75,6 +75,7 @@ export function Topbar({ user }: TopbarProps) {
   const avatarUrl = getUserAvatar(user || null);
 
   const handleSignOut = async () => {
+    await fetch("/api/auth/session-stamp", { method: "DELETE" }).catch(() => {});
     await supabase.auth.signOut();
     toast.success("Signed out successfully");
     router.push("/");

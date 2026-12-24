@@ -38,12 +38,13 @@ export function Sidebar() {
   const [expanded, setExpanded] = useState(false);
 
   const handleSignOut = async () => {
+    await fetch("/api/auth/session-stamp", { method: "DELETE" }).catch(() => {});
     await supabase.auth.signOut();
     toast.success("Signed out");
     router.push("/");
   };
 
-  const NavLinks = ({ onClick }: { onClick?: () => void }) => (
+  const renderNavLinks = (onClick?: () => void) => (
     <nav className="flex-1 px-3 py-4 space-y-0.5">
       {navigation.map((item) => {
         const active = isActive(pathname, item.href, item.exact);
@@ -104,7 +105,7 @@ export function Sidebar() {
           <span className="text-base font-bold tracking-tight">Pipeline XR</span>
         </div>
 
-        <NavLinks onClick={() => setMobileOpen(false)} />
+        {renderNavLinks(() => setMobileOpen(false))}
 
         {/* Sign out */}
         <div className="p-3 border-t border-border">

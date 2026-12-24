@@ -14,20 +14,20 @@ function ScoreBar({ title, score, isLoading }: { title: string, score: number | 
   return (
     <div>
       <div className="flex justify-between items-end mb-2">
-        <span className="text-sm font-medium text-zinc-300 flex items-center gap-2">
+        <span className="text-sm font-medium text-muted-foreground flex items-center gap-2">
           {title}
         </span>
         {isLoading ? (
-           <Skeleton className="h-6 w-10 bg-zinc-800" />
+           <Skeleton className="h-6 w-10" />
         ) : score !== null ? (
           <span className={`text-xl font-bold ${score >= 90 ? 'text-green-500' : score >= 50 ? 'text-yellow-500' : 'text-red-500'}`}>
             {score}
           </span>
         ) : (
-          <span className="text-sm text-zinc-500">N/A</span>
+          <span className="text-sm text-muted-foreground">N/A</span>
         )}
       </div>
-      <div className="h-2 bg-zinc-900 rounded-full overflow-hidden flex">
+      <div className="h-2 bg-muted rounded-full overflow-hidden flex">
         {isLoading ? (
            <div className="h-full bg-indigo-500/50 w-full animate-pulse" />
         ) : score !== null ? (
@@ -36,7 +36,7 @@ function ScoreBar({ title, score, isLoading }: { title: string, score: number | 
              style={{ width: `${score}%` }} 
            />
         ) : (
-           <div className="h-full bg-zinc-800 w-full" />
+           <div className="h-full bg-muted w-full" />
         )}
       </div>
     </div>
@@ -127,22 +127,22 @@ export function ProjectHealthMonitor({ url }: ProjectHealthMonitorProps) {
   }, [url]);
 
   return (
-    <Card className="border-zinc-800 bg-black text-white h-full">
+    <Card className="border-border bg-card text-card-foreground dark:border-zinc-800 dark:bg-black dark:text-white h-full">
       <CardHeader>
-        <CardTitle className="text-xl flex items-center gap-2 text-white">
-          <Activity className="w-5 h-5 text-indigo-400" />
+        <CardTitle className="text-xl flex items-center gap-2 text-card-foreground dark:text-white">
+          <Activity className="w-5 h-5 text-indigo-500 dark:text-indigo-400" />
           Health & Performance
         </CardTitle>
-        <CardDescription className="text-zinc-400">Real-time metrics for your live deployment</CardDescription>
+        <CardDescription>Real-time metrics for your live deployment</CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
         
         {/* Uptime Status */}
         <div>
           <div className="flex justify-between items-end mb-2">
-            <span className="text-sm font-medium text-zinc-300">Current Status</span>
+            <span className="text-sm font-medium text-muted-foreground">Current Status</span>
             {isOnline === null && !isProtected ? (
-              <Skeleton className="h-6 w-20 bg-zinc-800" />
+              <Skeleton className="h-6 w-20" />
             ) : isProtected ? (
               <span className="text-xl font-bold text-yellow-500 flex items-center gap-1">
                 <ShieldCheck className="w-5 h-5" /> Protected
@@ -157,17 +157,17 @@ export function ProjectHealthMonitor({ url }: ProjectHealthMonitorProps) {
               </span>
             )}
           </div>
-          <div className="h-2 bg-zinc-900 rounded-full overflow-hidden">
+          <div className="h-2 bg-muted rounded-full overflow-hidden">
             <div 
               className={`h-full transition-all duration-1000 ${isProtected ? 'bg-yellow-500' : isOnline ? 'bg-green-500' : 'bg-red-500'}`} 
               style={{ width: `${uptime}%` }} 
             />
           </div>
-          <p className="text-xs text-zinc-500 mt-2">Uptime estimated at {uptime.toFixed(1)}%</p>
+          <p className="text-xs text-muted-foreground mt-2">Uptime estimated at {uptime.toFixed(1)}%</p>
           {isProtected && (
             <div className="mt-4 p-3 rounded-md bg-yellow-500/10 border border-yellow-500/20 text-yellow-500/90 text-sm">
               <AlertTriangle className="w-4 h-4 inline-block mr-1.5 -mt-0.5" />
-              Vercel Deployment Protection is ON. Disable it in Vercel Dashboard → Project Settings → Deployment Protection.
+              Deployment Access Protection is ON. Disable it in Project Settings to enable public previews.
             </div>
           )}
         </div>
@@ -175,9 +175,9 @@ export function ProjectHealthMonitor({ url }: ProjectHealthMonitorProps) {
         {/* Lighthouse Scores */}
         <div className="space-y-4">
           <div className="flex items-center justify-between">
-             <span className="text-sm font-medium text-zinc-300 flex items-center gap-2">
+             <span className="text-sm font-medium text-muted-foreground flex items-center gap-2">
                 Lighthouse Metrics
-                {isLoadingScore && <span className="text-xs text-indigo-400 animate-pulse">(Scanning...)</span>}
+                {isLoadingScore && <span className="text-xs text-indigo-500 dark:text-indigo-400 animate-pulse">(Scanning...)</span>}
              </span>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -197,11 +197,11 @@ export function ProjectHealthMonitor({ url }: ProjectHealthMonitorProps) {
         {/* Response Time */}
         <div>
           <div className="flex justify-between items-end mb-2">
-            <span className="text-sm font-medium text-zinc-300">Live Response Time</span>
+            <span className="text-sm font-medium text-muted-foreground">Live Response Time</span>
             {responseTime === null ? (
-              <Skeleton className="h-8 w-24 bg-zinc-800" />
+              <Skeleton className="h-8 w-24" />
             ) : (
-              <span className={`text-2xl font-bold flex items-center gap-1 ${responseTime < 300 ? 'text-green-400' : responseTime < 1000 ? 'text-yellow-400' : 'text-red-400'}`}>
+              <span className={`text-2xl font-bold flex items-center gap-1 ${responseTime < 300 ? 'text-green-600 dark:text-green-400' : responseTime < 1000 ? 'text-yellow-600 dark:text-yellow-400' : 'text-red-600 dark:text-red-400'}`}>
                 <Zap className="w-5 h-5" />
                 {responseTime}ms
               </span>
@@ -209,8 +209,8 @@ export function ProjectHealthMonitor({ url }: ProjectHealthMonitorProps) {
           </div>
         </div>
         
-        <div className="pt-4 border-t border-zinc-800">
-          <div className="flex items-center justify-between text-sm text-zinc-400">
+        <div className="pt-4 border-t border-border">
+          <div className="flex items-center justify-between text-sm text-muted-foreground">
             <div className="flex items-center gap-2">
               <Clock className="w-4 h-4" />
               Live Monitoring Active

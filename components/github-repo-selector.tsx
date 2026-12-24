@@ -311,7 +311,7 @@ export function GitHubRepoSelector({
                         <TriangleAlert className="h-4 w-4 stroke-yellow-600" />
                         <AlertTitle className="text-yellow-800">Potential Conflict</AlertTitle>
                         <AlertDescription className="text-yellow-700">
-                          This repo is already deployed on Vercel as <strong>{vercelConflict.projectName}</strong>. Connecting will still work but deployments may conflict.
+                          This repo already has an active deployment as <strong>{vercelConflict.projectName}</strong>. Connecting will still work but deployments may conflict.
                         </AlertDescription>
                       </Alert>
                     )}
@@ -487,7 +487,7 @@ export function GitHubRepoSelector({
                 <TriangleAlert className="h-4 w-4 stroke-yellow-600" />
                 <AlertTitle className="text-yellow-800">Potential Conflict</AlertTitle>
                 <AlertDescription className="text-yellow-700">
-                  This repo is already deployed on Vercel as <strong>{vercelConflict.projectName}</strong>. Connecting will still work but deployments may conflict.
+                  This repo already has an active deployment as <strong>{vercelConflict.projectName}</strong>. Connecting will still work but deployments may conflict.
                 </AlertDescription>
               </Alert>
             )}

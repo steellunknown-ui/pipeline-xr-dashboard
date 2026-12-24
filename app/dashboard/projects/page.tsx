@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Plus, GitBranch, Calendar, Trash2, Settings, Rocket, Github, Clock } from "lucide-react";
+import { Plus, GitBranch, Calendar, Trash2, Settings, Rocket, Github, Clock, KeyRound } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { createProject, getProjects, deleteProject } from "../actions";
 import { triggerVercelDeploy, createDeployment } from "../actions/deployments";
@@ -126,8 +126,8 @@ export default function ProjectsPage() {
           toast.error("This project uses backend services. Configure environment variables before deployment.", {
             duration: 6000,
             action: {
-              label: "Configure",
-              onClick: () => router.push(`/dashboard/projects/${project.id}/settings?tab=environment`)
+              label: "Configure Env",
+              onClick: () => router.push(`/dashboard/projects/${project.id}/environment`)
             }
           });
         } else {
@@ -292,21 +292,23 @@ export default function ProjectsPage() {
             </Button>
           )}
           
-          {/* <Dialog open={zipModalOpen} onOpenChange={setZipModalOpen}>
+          <Dialog open={zipModalOpen} onOpenChange={setZipModalOpen}>
             <DialogTrigger asChild>
               <Button variant="outline" className="gap-2 border-dashed border-2 bg-primary/5 hover:bg-primary/10">
                 <FileArchive className="h-4 w-4" />
-                Upload .ZIP
+                Drop Folder / .ZIP
               </Button>
             </DialogTrigger>
-            <DialogContent className="max-w-3xl">
+            <DialogContent className="max-w-2xl">
               <DialogHeader>
-                <DialogTitle>Deploy from ZIP</DialogTitle>
-                <DialogDescription>Drag and drop a .zip file of your static site to deploy instantly.</DialogDescription>
+                <DialogTitle>Instant Drag &amp; Drop Deploy</DialogTitle>
+                <DialogDescription>
+                  Drop a project folder (Vite + React, Next.js, HTML/CSS/JS) or .zip archive. node_modules and build caches are skipped automatically.
+                </DialogDescription>
               </DialogHeader>
-              <DragDropUploader />
+              <DragDropUploader onDeployed={() => setZipModalOpen(false)} />
             </DialogContent>
-          </Dialog> */}
+          </Dialog>
 
 
           <Dialog open={open} onOpenChange={setOpen}>
@@ -432,6 +434,15 @@ export default function ProjectsPage() {
                   </div>
                   
                   <div className="flex gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => router.push(`/dashboard/projects/${project.id}/environment`)}
+                      title="Configure Environment Variables"
+                    >
+                      <KeyRound className="h-3.5 w-3.5 mr-1" />
+                      Env
+                    </Button>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button

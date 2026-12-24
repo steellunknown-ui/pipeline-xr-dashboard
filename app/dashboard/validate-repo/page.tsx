@@ -27,10 +27,6 @@ export default function ValidateRepoPage() {
   const [needsReauth, setNeedsReauth] = useState(false);
   
 
-  useEffect(() => {
-    loadProjects();
-  }, []);
-
   async function loadProjects() {
     setLoading(true);
     const result = await getProjects();
@@ -39,6 +35,10 @@ export default function ValidateRepoPage() {
     }
     setLoading(false);
   }
+
+  useEffect(() => {
+    loadProjects();
+  }, []);
 
   async function validateProject(projectId: string, repoUrl: string) {
     setValidating(projectId);
@@ -96,6 +96,7 @@ export default function ValidateRepoPage() {
   }
 
   async function reconnectGitHub() {
+    document.cookie = `pxr_auth_redirect=${encodeURIComponent("/dashboard/validate-repo")}; path=/; max-age=300; SameSite=Lax`;
     await supabase.auth.signInWithOAuth({
       provider: "github",
       options: {

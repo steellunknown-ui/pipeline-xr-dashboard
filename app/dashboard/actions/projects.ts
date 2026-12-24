@@ -6,6 +6,7 @@ import { createActivityLog } from "./activity";
 import { classifyProject } from "@/lib/project-classifier";
 import { deriveDeploymentPolicy } from "@/lib/deployment-policy";
 import { deriveEnvState } from "@/lib/env-state";
+import { getGithubAccessToken } from "@/lib/github-auth";
 
 const projectSchema = z.object({
   name: z.string().min(1, "Project name is required"),
@@ -239,15 +240,7 @@ export async function createProjectFromGitHub(data: {
     let classificationRisk: string | undefined = undefined;
 
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      let githubToken = session?.provider_token;
-
-      if (!githubToken) {
-        const githubIdentity = user.identities?.find(
-          (identity: any) => identity.provider === 'github'
-        );
-        githubToken = githubIdentity?.identity_data?.access_token;
-      }
+      const githubToken = await getGithubAccessToken();
 
       if (githubToken) {
         // Fetch file tree
@@ -303,6 +296,8 @@ export async function createProjectFromGitHub(data: {
         name: data.name,
         user_id: user.id,
         github_repo_url: githubUrl,
+        github_repo_full_name: data.full_name,
+        github_default_branch: data.default_branch,
         auto_deploy_branch: data.default_branch,
         project_type: projectType,
         requires_env: requiresEnv,

@@ -1,265 +1,227 @@
-import { NextResponse } from 'next/server';
-import { createClient } from '@/lib/supabase-server';
-import { analyzeFailure, type DeploymentAnalysis } from '@/lib/failure-analyzer';
-import { inferSourceFromDeployment } from '@/lib/deployment-source';
-import { analyzeDeploymentDecisions } from '@/lib/decision-intelligence';
-import { DecisionOption } from '@/lib/types/deployment-actions';
-import { analyzeProvenance, type Provenance } from '@/lib/provenance-analyzer';
-import { analyzeDeploymentTrustSignals, type TrustSignals } from '@/lib/trust-signals';
-import { analyzeDeploymentBenchmark, type BenchmarkResult } from '@/lib/deployment-benchmark';
-import { analyzeDeploymentChangeImpact, type ChangeImpact } from '@/lib/change-impact';
-import { deriveLineage } from '@/lib/deployment-lineage';
-import { analyzeEnvDrift, getLastSuccessfulDeploymentDate } from '@/lib/env-drift';
-import { deriveFreezeStatus } from '@/lib/deployment-freeze';
-import { deriveDeploymentAttribution, type DeploymentAttribution } from '@/lib/deployment-attribution';
-import { deriveDeploymentSummary } from '@/lib/deployment-summary';
-import { deriveDeploymentMemory } from '@/lib/deployment-memory';
-import { deriveDeploymentPrediction } from '@/lib/deployment-prediction';
-import { deriveDeploymentConfidence } from '@/lib/deployment-confidence';
-import { deriveOperatorState } from '@/lib/deployment-operator-state';
-import { deriveDeploymentFocusLevel } from '@/lib/deployment-focus-level';
-import { deriveDeploymentIntent } from '@/lib/deployment-intent';
+import { NextResponse } from "next/server";
+import { getSupabaseServer } from "@/lib/supabase-server";
+import { chatAI } from "@/lib/ai-client";
+import { getActiveUserCustomAIConfig } from "@/lib/user-ai-config";
+import {
+  buildAIExplainerPrompt,
+  buildDeterministicExplanation,
+  type BeginnerGlossaryItem,
+  type RichDeploymentExplanation,
+} from "@/lib/deployment-explainer";
 
-export const dynamic = 'force-dynamic';
+export const dynamic = "force-dynamic";
 
 export async function GET(
-  request: Request,
+  _request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const supabase = await createClient();
+    const supabase = await getSupabaseServer();
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
 
-    // Verify user authentication
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
     if (authError || !user) {
-      return NextResponse.json({
-        success: false,
-        error: 'Unauthorized'
-      }, { status: 401 });
+      return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
     }
 
     const { id: deploymentId } = await params;
 
-    // Fetch deployment details
     const { data: deployment, error: deploymentError } = await supabase
-      .from('deployments')
-      .select(`
+      .from("deployments")
+      .select(
+        `
         id,
+        project_id,
         source,
         status,
         branch,
-        commit_hash,
+        commit_sha,
+        environment,
+        error_message,
+        deployment_url,
+        alias_url,
+        started_at,
+        completed_at,
         created_at,
-        rollback_from_deployment_id,
+        vercel_deployment_id,
         projects (
           id,
           name,
-          auto_deploy_branch
+          framework,
+          source_type,
+          auto_deploy_branch,
+          github_repo_full_name
         )
-      `)
-      .eq('id', deploymentId)
-      .eq('user_id', user.id)
+      `
+      )
+      .eq("id", deploymentId)
+      .eq("user_id", user.id)
       .single();
 
     if (deploymentError || !deployment) {
-      return NextResponse.json({
-        success: false,
-        error: 'Deployment not found'
-      }, { status: 404 });
+      return NextResponse.json(
+        { success: false, error: "Deployment not found" },
+        { status: 404 }
+      );
     }
 
-    // Fetch deployment logs
-    const { data: logs, error: logsError } = await supabase
-      .from('deployment_logs')
-      .select('message, level, created_at')
-      .eq('deployment_id', deploymentId)
-      .order('created_at', { ascending: true });
+    const project = Array.isArray(deployment.projects)
+      ? deployment.projects[0]
+      : deployment.projects;
 
-    // Handle missing logs gracefully
-    const logMessages = logs?.map(log => log.message) || [];
-    const errorLogs = logs?.filter(log => log.level === 'error').map(log => log.message) || [];
+    const { data: logs } = await supabase
+      .from("deployment_logs")
+      .select("message, level, created_at")
+      .eq("deployment_id", deploymentId)
+      .order("created_at", { ascending: true })
+      .limit(150);
 
-    // Use error logs first, fall back to all logs
-    const analysisLogs = errorLogs.length > 0 ? errorLogs : logMessages;
+    const logRows = logs || [];
+    const logMessages = logRows.map((l) => String(l.message || "")).filter(Boolean);
+    const errorCount = logRows.filter(
+      (l) =>
+        l.level === "error" ||
+        /(error:|failed|ETARGET|ERESOLVE|SecurityFatalError|TS\d{4}|syntaxerror|exited with 1)/i.test(
+          String(l.message || "")
+        )
+    ).length;
 
-    // Ensure deployment has a valid source
-    const deploymentSource = deployment.source || inferSourceFromDeployment(deployment);
+    const source =
+      deployment.source === "zip" || project?.source_type === "zip" ? "zip" : "github";
+    const projectName = project?.name || "Your Project";
+    const liveUrl = deployment.alias_url || deployment.deployment_url || null;
 
-    // Perform AI analysis with rule-based fallback
-    const analysis: DeploymentAnalysis = await analyzeFailure(analysisLogs, deploymentSource);
+    // 1. Always build an instant, grounded, beginner-friendly deterministic explanation first
+    let rich: RichDeploymentExplanation = buildDeterministicExplanation({
+      status: deployment.status || "failed",
+      projectName,
+      source,
+      framework: project?.framework || null,
+      branch: deployment.branch || project?.auto_deploy_branch || null,
+      logs: logMessages,
+      errorMessage: deployment.error_message || null,
+      liveUrl,
+    });
 
-    // STEP 6.3.2: Add decision intelligence
-    const decisionOptions: DecisionOption[] = await analyzeDeploymentDecisions(deployment, analysis);
+    // 2. For failed deployments with real logs, enrich with live AI beginner explanation
+    if (deployment.status === "failed" && logMessages.length > 0) {
+      try {
+        const customAiConfig = await getActiveUserCustomAIConfig(user.id);
+        const prompt = buildAIExplainerPrompt({
+          projectName,
+          sourceLabel: rich.sourceLabel,
+          framework: project?.framework || null,
+          status: deployment.status,
+          logs: logMessages,
+          errorMessage: deployment.error_message || null,
+        });
 
-    // STEP 6.4: Add provenance analysis
-    const provenance: Provenance | null = await analyzeProvenance(deployment);
+        const rawAi = await chatAI(
+          [
+            {
+              role: "system",
+              content:
+                "You explain software deployment failures clearly to beginners in pure JSON only.",
+            },
+            { role: "user", content: prompt },
+          ],
+          {
+            temperature: 0.2,
+            maxTokens: 900,
+            jsonMode: true,
+            maxRetries: 1,
+            customAiConfig,
+          }
+        );
 
-    // PRIORITY 8.1: Add trust signals
-    const trustSignals: TrustSignals | null = await analyzeDeploymentTrustSignals(deploymentId);
+        const cleaned = rawAi
+          .replace(/^```json\s*/i, "")
+          .replace(/^```\s*/i, "")
+          .replace(/\s*```$/i, "")
+          .trim();
+        const parsed = JSON.parse(cleaned) as Partial<{
+          headline: string;
+          category: string;
+          plainSummary: string;
+          whatWentWrong: string[];
+          howToFixSteps: string[];
+          glossary: BeginnerGlossaryItem[];
+        }>;
 
-    // PRIORITY 8.2: Add benchmark analysis
-    const { data: recentDeployments } = await supabase
-      .from('deployments')
-      .select('*')
-      .eq('project_id', (deployment.projects as any)?.id || (Array.isArray(deployment.projects) ? (deployment.projects as any)[0]?.id : undefined))
-      .neq('id', deploymentId)
-      .order('created_at', { ascending: false })
-      .limit(10);
-
-    const benchmark: BenchmarkResult | null = analyzeDeploymentBenchmark(
-      deployment,
-      recentDeployments || []
-    );
-
-    // PRIORITY 8.3: Add change impact analysis
-    const previousDeployment = recentDeployments?.[0] || null;
-    const changeImpact: ChangeImpact = analyzeDeploymentChangeImpact(
-      deployment,
-      previousDeployment,
-      recentDeployments || []
-    );
-
-    // Determine if AI was used (confidence >= 0.9 in our system implies AI was used successfully)
-    const aiUsed = analysis.confidence >= 0.9;
-
-    // If confidence is low and we have AI available, could enhance with AI here
-    // For now, we'll stick with rule-based analysis
-
-    // PRIORITY 11.2: Add environment drift analysis
-    const projectId = (deployment.projects as any)?.id || (Array.isArray(deployment.projects) ? (deployment.projects as any)[0]?.id : undefined);
-    let envDrift = null;
-    if (projectId) {
-      const lastSuccessDate = await getLastSuccessfulDeploymentDate(projectId, deploymentId);
-      envDrift = await analyzeEnvDrift(projectId, lastSuccessDate);
+        if (parsed.headline && parsed.plainSummary) {
+          rich = {
+            ...rich,
+            headline: String(parsed.headline),
+            category: String(parsed.category || rich.category),
+            plainSummary: String(parsed.plainSummary),
+            whatWentWrong:
+              Array.isArray(parsed.whatWentWrong) && parsed.whatWentWrong.length > 0
+                ? parsed.whatWentWrong.map((s) => String(s)).slice(0, 5)
+                : rich.whatWentWrong,
+            howToFixSteps:
+              Array.isArray(parsed.howToFixSteps) && parsed.howToFixSteps.length > 0
+                ? parsed.howToFixSteps.map((s) => String(s)).slice(0, 5)
+                : rich.howToFixSteps,
+            glossary:
+              Array.isArray(parsed.glossary) && parsed.glossary.length > 0
+                ? parsed.glossary
+                    .filter((g) => g?.term && g?.meaning)
+                    .map((g) => ({ term: String(g.term), meaning: String(g.meaning) }))
+                    .slice(0, 4)
+                : rich.glossary,
+            aiGenerated: true,
+          };
+        }
+      } catch (aiErr) {
+        console.warn("[Deployment Explainer] AI enrichment fallback used:", aiErr);
+      }
     }
 
-    // PRIORITY 12.2: Add deployment attribution
-    // Fetch latest audit log for this deployment
-    const { data: auditLogs } = await supabase
-      .from('deployment_audit_logs')
-      .select('actor_type, actor_label, metadata')
-      .eq('deployment_id', deploymentId)
-      .order('created_at', { ascending: false })
-      .limit(1);
-
-    const latestAudit = auditLogs?.[0] || null;
-    const autoDeployEnabled = !!(deployment.projects as any)?.auto_deploy_branch;
-
-    const attribution: DeploymentAttribution | null = deriveDeploymentAttribution({
-      deployment: {
-        source: deploymentSource,
-        rollback_from_deployment_id: deployment.rollback_from_deployment_id,
-      },
-      audit: latestAudit ? {
-        actor_type: latestAudit.actor_type,
-        actor_label: latestAudit.actor_label,
-        metadata: latestAudit.metadata as Record<string, unknown> | null,
-      } : null,
-      autoDeployEnabled,
-    });
-
-    const summary = deriveDeploymentSummary({
-      deployment,
-      analysis,
-      attribution,
-      lineage: deriveLineage(deployment),
-      replay: logs || [],
-      trustSignals,
-      decisionOptions
-    });
-
-    const memory = deriveDeploymentMemory({
-      deployments: [deployment, ...(recentDeployments || [])]
-    });
-
-    const prediction = deriveDeploymentPrediction({
-      deployment,
-      recentDeployments: recentDeployments || [],
-      memory,
-      trustSignals,
-      envDrift,
-      attribution
-    });
-
-    const confidenceCalibration = deriveDeploymentConfidence({
-      deployment,
-      recentDeployments: recentDeployments || [],
-      memory,
-      trustSignals,
-      prediction
-    });
-
-    const operatorState = deriveOperatorState({
-      deployment,
-      replay: logs || [],
-      prediction,
-      confidence: confidenceCalibration,
-      freeze: deriveFreezeStatus({ status: deployment.status }),
-      lineage: deriveLineage(deployment)
-    });
-
-    const focusLevel = deriveDeploymentFocusLevel({
-      deployment,
-      prediction,
-      trustSignals,
-      confidenceCalibration,
-      operatorState,
-      envDrift,
-      memory
-    });
-
-    const deploymentIntent = deriveDeploymentIntent({
-      currentDeployment: { status: deployment.status, source: deploymentSource },
-      previousDeployment: previousDeployment ? { status: previousDeployment.status } : null,
-      envOutdated: envDrift ? (envDrift.added.length > 0 || envDrift.removed.length > 0) : false,
-      lineage: deriveLineage(deployment)
-    });
+    let durationSeconds: number | null = null;
+    if (deployment.started_at && deployment.completed_at) {
+      const ms =
+        new Date(deployment.completed_at).getTime() - new Date(deployment.started_at).getTime();
+      if (ms >= 0) durationSeconds = Math.round(ms / 1000);
+    }
 
     return NextResponse.json({
       success: true,
-      deployment: {
-        id: deployment.id,
-        source: deploymentSource,
+      deploymentId,
+      projectId: deployment.project_id,
+      metadata: {
+        projectName,
+        source,
+        sourceLabel: rich.sourceLabel,
+        framework: project?.framework || null,
+        branch: deployment.branch || project?.auto_deploy_branch || null,
+        environment: deployment.environment || "production",
         status: deployment.status,
-        branch: deployment.branch,
-        commit_sha: deployment.commit_hash,
-        project_name: (deployment.projects as any)?.name ?? (Array.isArray(deployment.projects) ? (deployment.projects as any)[0]?.name : undefined),
-        project_id: (deployment.projects as any)?.id ?? (Array.isArray(deployment.projects) ? (deployment.projects as any)[0]?.id : undefined)
+        liveUrl,
+        durationSeconds,
+        totalLogLines: logMessages.length,
+        errorLogLines: errorCount,
+        createdAt: deployment.created_at,
       },
+      explanation: rich,
+      // Backward-compatible summary fields
       analysis: {
-        failure_type: analysis.failure_type,
-        short_reason: analysis.short_reason,
-        detailed_reason: analysis.detailed_reason,
-        probable_cause: analysis.probable_cause,
-        fix_steps: analysis.fix_steps,
-        confidence: analysis.confidence
+        summary: rich.plainSummary,
+        rootCause: rich.headline,
+        category: rich.category,
+        suggestedFix: rich.howToFixSteps.join(" "),
+        severity: rich.severity === "success" ? "low" : rich.severity,
       },
-      decisionOptions,
-      provenance,
-      trustSignals,
-      benchmark,
-      changeImpact,
-      lineage: deriveLineage(deployment),
-      envDrift,
-      freeze: deriveFreezeStatus({ status: deployment.status }),
-      attribution,
-      summary,
-      memory,
-      prediction,
-      confidenceCalibration,
-      operatorState,
-      focusLevel,
-      deploymentIntent,
-      ai_used: aiUsed,
-      logs_analyzed: analysisLogs.length,
-      total_logs: logMessages.length
     });
-
-  } catch (error: any) {
-    console.error('Deployment analysis error:', error);
-    return NextResponse.json({
-      success: false,
-      error: 'Failed to analyze deployment'
-    }, { status: 500 });
+  } catch (err: unknown) {
+    console.error("[Deployment Analysis API Error]:", err);
+    return NextResponse.json(
+      {
+        success: false,
+        error: err instanceof Error ? err.message : "Failed to explain deployment",
+      },
+      { status: 500 }
+    );
   }
 }

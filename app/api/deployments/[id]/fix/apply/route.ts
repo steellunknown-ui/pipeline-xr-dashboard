@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase-server";
 import { applyPatchPlan, PatchPlan } from "@/lib/patch-engine";
-import { recordAuditEvent } from "@/lib/audit-log";
+import { recordAuditEvent, AuditMessages } from "@/lib/audit-log";
 import * as os from "os";
 import * as path from "path";
 import * as fs from "fs";
@@ -75,10 +75,6 @@ export async function POST(
 
         // 5. Audit Log
         try {
-            // Using explicit cast or any to bypass if type def not yet updated in runtime? 
-            // AuditMessages.aiFixApplied is defined in my update.
-            const AuditMessages = require("@/lib/audit-log").AuditMessages;
-
             await recordAuditEvent({
                 eventType: "AI_FIX_APPLIED",
                 deploymentId,

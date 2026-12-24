@@ -137,6 +137,7 @@ export async function triggerVercelDeploy(formData: {
   environment: string;
   branch?: string;
   scheduledFor?: string;
+  skipEnvCheck?: boolean;
 }) {
   try {
     const supabase = await getSupabaseServer();
@@ -144,6 +145,21 @@ export async function triggerVercelDeploy(formData: {
     const { data: { user }, error: authError } = await supabase.auth.getUser();
     if (authError || !user) {
       return { success: false, error: "Unauthorized" };
+    }
+
+    // Beta quota protection: cap at 25 deployments per 24h per user
+    const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const { count: recentDeployCount } = await supabase
+      .from("deployments")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", user.id)
+      .gte("created_at", oneDayAgo);
+
+    if ((recentDeployCount || 0) >= 25) {
+      return {
+        success: false,
+        error: "Daily beta limit reached (25 deployments/24h). Please try again tomorrow.",
+      };
     }
 
     // Get project details (include vercel_project_id if already known)
@@ -174,10 +190,11 @@ export async function triggerVercelDeploy(formData: {
       envCount: envCount || 0
     });
 
-    if (envState.status === "REQUIRED_MISSING") {
+    if (!formData.skipEnvCheck && envState.status === "REQUIRED_MISSING") {
       return {
         success: false,
         error_code: "ENV_REQUIRED",
+        error: "Environment variables required before deployment.",
         message: "Environment variables required before deployment.",
         envState
       };
@@ -215,7 +232,7 @@ export async function triggerVercelDeploy(formData: {
       user_id: user.id,
       message: isScheduled 
         ? `🕒 Deployment scheduled for ${new Date(formData.scheduledFor!).toLocaleString()}` 
-        : "📋 Deployment queued — contacting Vercel...",
+        : "📋 Deployment queued — contacting Pipeline XR build cluster...",
       level: "info",
     });
 
@@ -230,7 +247,7 @@ export async function triggerVercelDeploy(formData: {
       return { success: true, data: deployment };
     }
 
-    // ─── Trigger Real Vercel Deployment ────────────────────────────────
+    // ─── Trigger Real Pipeline XR Build ────────────────────────────────
     const projectSlug = project.name.toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
     const { DeploymentEngine } = await import('@/lib/deployment-engine');
     DeploymentEngine.startDeployment(deployment.id, projectSlug).catch(console.error);
@@ -238,7 +255,7 @@ export async function triggerVercelDeploy(formData: {
     await createActivityLog({
       event: "deployment_created",
       user_id: user.id,
-      description: `Started Vercel deployment for ${project.name} (${formData.environment})`,
+      description: `Started deployment for ${project.name} (${formData.environment})`,
       project_id: formData.projectId,
       metadata: {
         deploymentId: deployment.id,
@@ -249,8 +266,8 @@ export async function triggerVercelDeploy(formData: {
 
     return { success: true, data: deployment };
   } catch (error) {
-    console.error("Vercel Deploy Error:", error);
-    return { success: false, error: "Failed to trigger Vercel deployment" };
+    console.error("Build Trigger Error:", error);
+    return { success: false, error: "Failed to trigger deployment" };
   }
 }
 

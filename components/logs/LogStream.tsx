@@ -6,7 +6,8 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { LogLine } from './LogLine';
 import { LogDetailsModal } from './LogDetailsModal';
-import { WSClient, LogMessage } from '@/lib/ws-client';
+import type { LogMessage } from '@/lib/ws-client';
+import { supabase } from '@/lib/supabase-browser';
 import { 
   Loader2, 
   Wifi, 
@@ -40,7 +41,7 @@ export function LogStream({ deploymentId, wsUrl, className, onLogsUpdate }: LogS
   const [selectedLog, setSelectedLog] = useState<LogMessage | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   
-  const wsClientRef = useRef<WSClient | null>(null);
+  const eventSourceRef = useRef<EventSource | null>(null);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
@@ -60,63 +61,89 @@ export function LogStream({ deploymentId, wsUrl, className, onLogsUpdate }: LogS
     if (isStopped) return;
     
     setLogs(prev => {
+      if (prev.some(l => l.id === message.id)) return prev;
       const newLogs = [...prev, message];
-      // Pass log messages to parent for AI analysis
       onLogsUpdate?.(newLogs.map(log => log.message));
       return newLogs;
     });
     
-    // Check if deployment is complete
     if (message.message.includes('Deployment completed successfully!')) {
       setIsDeploymentComplete(true);
-      wsClientRef.current?.setShouldReconnect(false);
+      eventSourceRef.current?.close();
     }
   }, [onLogsUpdate, isStopped]);
 
-  const handleConnect = useCallback(() => {
-    setConnectionStatus('connected');
+  const startStream = useCallback(() => {
+    eventSourceRef.current?.close();
+    setIsLoading(true);
     setError(null);
-    setIsLoading(false);
-  }, []);
+    setConnectionStatus('connecting');
 
-  const handleDisconnect = useCallback(() => {
-    setConnectionStatus('disconnected');
-    setIsLoading(false);
-    
-    // If deployment is complete, don't try to reconnect
-    if (isDeploymentComplete) {
-      wsClientRef.current?.setShouldReconnect(false);
-    }
-  }, [isDeploymentComplete]);
+    // Hydrate existing persisted logs from Supabase first
+    supabase
+      .from('deployment_logs')
+      .select('id, created_at, level, message')
+      .eq('deployment_id', deploymentId)
+      .order('created_at', { ascending: true })
+      .then(({ data }) => {
+        if (data && data.length > 0) {
+          const mapped: LogMessage[] = data.map((row) => ({
+            id: row.id,
+            timestamp: row.created_at,
+            level: (row.level as LogMessage['level']) || 'info',
+            message: row.message,
+            source: 'pipeline-xr',
+          }));
+          setLogs(mapped);
+          onLogsUpdate?.(mapped.map((m) => m.message));
+        }
+      });
 
-  const handleError = useCallback((error: Event) => {
-    setConnectionStatus('error');
-    setError('Connection failed. Retrying...');
-    setIsLoading(false);
-  }, []);
+    const sseUrl = wsUrl && wsUrl.startsWith('/') ? wsUrl : `/api/deployments/${deploymentId}/logs-stream`;
+    const es = new EventSource(sseUrl);
+    eventSourceRef.current = es;
+
+    es.onopen = () => {
+      setConnectionStatus('connected');
+      setError(null);
+      setIsLoading(false);
+    };
+
+    es.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data);
+        if (data.type === 'log' && data.text) {
+          handleNewLog({
+            id: `sse-${data.timestamp || Date.now()}-${Math.random()}`,
+            timestamp: new Date(data.timestamp || Date.now()).toISOString(),
+            level: data.level === 'error' ? 'error' : 'info',
+            message: data.text,
+            source: 'vercel-build',
+          });
+        } else if (data.type === 'status' && ['READY', 'ERROR', 'CANCELED', 'ENDED'].includes(data.state)) {
+          setIsDeploymentComplete(true);
+          setConnectionStatus('disconnected');
+          setIsLoading(false);
+          es.close();
+        }
+      } catch {
+        // ignore parse errors
+      }
+    };
+
+    es.onerror = () => {
+      setConnectionStatus('disconnected');
+      setIsLoading(false);
+      es.close();
+    };
+  }, [deploymentId, wsUrl, handleNewLog, onLogsUpdate]);
 
   useEffect(() => {
-    // Real WebSocket URL
-    const realWsUrl = wsUrl || `ws://localhost:3001/logs/${deploymentId}`;
-    
-    wsClientRef.current = new WSClient({
-      url: realWsUrl,
-      onMessage: handleNewLog,
-      onConnect: handleConnect,
-      onDisconnect: handleDisconnect,
-      onError: handleError,
-    });
-
-    setIsLoading(true);
-    setConnectionStatus('connecting');
-    
-    // Connect to real WebSocket
-    wsClientRef.current.connect();
-
+    startStream();
     return () => {
-      wsClientRef.current?.disconnect();
+      eventSourceRef.current?.close();
     };
-  }, [deploymentId, wsUrl, handleNewLog, handleConnect, handleDisconnect, handleError]);
+  }, [startStream]);
 
   useEffect(() => {
     // Only scroll to bottom if autoScroll is true AND user is near bottom
@@ -153,7 +180,7 @@ export function LogStream({ deploymentId, wsUrl, className, onLogsUpdate }: LogS
   const stopLogs = () => {
     setIsStopped(true);
     setAutoScroll(false);
-    wsClientRef.current?.disconnect();
+    eventSourceRef.current?.close();
     setConnectionStatus('disconnected');
   };
 
@@ -161,21 +188,7 @@ export function LogStream({ deploymentId, wsUrl, className, onLogsUpdate }: LogS
     setIsStopped(false);
     setAutoScroll(true);
     setIsDeploymentComplete(false);
-    
-    // Create new WebSocket connection
-    const realWsUrl = wsUrl || `ws://localhost:3001/logs/${deploymentId}`;
-    
-    wsClientRef.current = new WSClient({
-      url: realWsUrl,
-      onMessage: handleNewLog,
-      onConnect: handleConnect,
-      onDisconnect: handleDisconnect,
-      onError: handleError,
-    });
-
-    setIsLoading(true);
-    setConnectionStatus('connecting');
-    wsClientRef.current.connect();
+    startStream();
   };
 
   const handleLogClick = (log: LogMessage) => {
@@ -245,7 +258,7 @@ export function LogStream({ deploymentId, wsUrl, className, onLogsUpdate }: LogS
         <p className="text-red-600 dark:text-red-400">{error}</p>
         <Button 
           variant="outline" 
-          onClick={() => wsClientRef.current?.connect()}
+          onClick={startStream}
         >
           Retry Connection
         </Button>
@@ -362,7 +375,7 @@ export function LogStream({ deploymentId, wsUrl, className, onLogsUpdate }: LogS
                 ⏸️ Log streaming paused
               </p>
               <p className="text-xs text-yellow-600 dark:text-yellow-500 mt-1">
-                Click "Resume Logs" to continue streaming
+                Click &quot;Resume Logs&quot; to continue streaming
               </p>
             </div>
           )}

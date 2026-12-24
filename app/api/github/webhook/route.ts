@@ -3,6 +3,7 @@ import crypto from "crypto";
 import { createClient } from "@supabase/supabase-js";
 import { normalizeDeploymentSource } from "@/lib/deployment-source";
 import { recordAuditEvent, AuditMessages } from "@/lib/audit-log";
+import { DeploymentEngine } from "@/lib/deployment-engine";
 
 /**
  * GitHub Webhook Receiver
@@ -206,6 +207,18 @@ export async function POST(request: NextRequest) {
     }
 
     console.log(`[Webhook] ✓ Deployment created: ${deployment.id} - commit: ${commitSha.substring(0, 7)} - branch: ${branch} - project: ${matchedProject.id}`);
+
+    await supabase.from("deployment_logs").insert({
+      deployment_id: deployment.id,
+      user_id: matchedProject.user_id,
+      message: `📡 GitHub push detected (${commitSha.substring(0, 7)} by ${commitAuthor} on ${branch}) — starting CI/CD build...`,
+      level: "info",
+    });
+
+    // Trigger real Vercel build engine automatically
+    DeploymentEngine.startDeployment(deployment.id).catch((err) => {
+      console.error("[Webhook] Failed to start DeploymentEngine:", err);
+    });
 
     // Record audit event (fire-and-forget)
     recordAuditEvent({

@@ -3,6 +3,7 @@
 import { getSupabaseServer } from "@/lib/supabase-server";
 import { z } from "zod";
 import { createActivityLog } from "./activity";
+import { encryptSecret, decryptSecret } from "@/lib/crypto";
 
 const envVariableSchema = z.object({
   key: z.string().min(1, "Key is required"),
@@ -30,7 +31,7 @@ export async function addEnvVariable(formData: {
       .from("environment_variables")
       .insert({
         key: validated.key,
-        value: validated.value,
+        value: encryptSecret(validated.value),
         environment: validated.environment,
         project_id: validated.project_id,
         user_id: user.id,
@@ -75,7 +76,7 @@ export async function bulkAddEnvVariables(variables: {
 
     const payload = variables.map(v => ({
       key: v.key,
-      value: v.value,
+      value: encryptSecret(v.value),
       environment: v.environment,
       project_id: v.project_id,
       user_id: user.id
@@ -130,7 +131,12 @@ export async function getEnvVariables(projectId?: string) {
       return { success: false, error: error.message };
     }
 
-    return { success: true, data };
+    const decrypted = (data || []).map((row) => ({
+      ...row,
+      value: decryptSecret(row.value),
+    }));
+
+    return { success: true, data: decrypted };
   } catch (error) {
     return { success: false, error: "Failed to fetch environment variables" };
   }
@@ -149,7 +155,7 @@ export async function updateEnvVariable(id: string, formData: { key: string; val
       .from("environment_variables")
       .update({
         key: formData.key,
-        value: formData.value,
+        value: encryptSecret(formData.value),
       })
       .eq("id", id)
       .eq("user_id", user.id)

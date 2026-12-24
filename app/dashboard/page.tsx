@@ -16,6 +16,7 @@ import type { Project, DeploymentWithProject } from "@/lib/types/database";
 import { toast } from "sonner";
 import { motion } from "framer-motion";
 import { cn } from "@/lib/utils";
+import { DragDropUploader } from "@/components/deployment/DragDropUploader";
 
 // Status config
 const statusConfig = {
@@ -49,10 +50,12 @@ function timeAgo(date: string) {
 
 // ─── Empty / First-time State ───────────────────────────────────────────────
 
-function WelcomeState({ userName, onImport, onCreate }: {
+function WelcomeState({ userName, onImport, onCreate, onDemo, demoLoading }: {
   userName: string;
   onImport: () => void;
   onCreate: () => void;
+  onDemo: () => void;
+  demoLoading: boolean;
 }) {
   const steps = [
     { icon: Github, label: "Connect a Repo", desc: "Import from GitHub", action: onImport, primary: true },
@@ -112,6 +115,19 @@ function WelcomeState({ userName, onImport, onCreate }: {
           })}
         </div>
 
+        {/* Demo Sandbox CTA */}
+        <div className="pt-2">
+          <Button
+            variant="outline"
+            onClick={onDemo}
+            disabled={demoLoading}
+            className="w-full gap-2 border-dashed border-violet-500/40 hover:border-violet-500 hover:bg-violet-500/5"
+          >
+            <Zap className="w-4 h-4 text-violet-500" />
+            {demoLoading ? "Creating Demo Sandbox..." : "Try 60s Demo: Watch AI Diagnose a Failed Build"}
+          </Button>
+        </div>
+
         {/* How it works */}
         <div className="relative">
           <div className="absolute inset-0 flex items-center">
@@ -150,6 +166,25 @@ export default function DashboardPage() {
   const [deployments, setDeployments] = useState<DeploymentWithProject[]>([]);
   const [loading, setLoading] = useState(true);
   const [userName, setUserName] = useState("there");
+  const [demoLoading, setDemoLoading] = useState(false);
+
+  const handleStartDemo = async () => {
+    setDemoLoading(true);
+    try {
+      const res = await fetch("/api/demo/create", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        toast.error(data.error || "Failed to launch demo");
+        return;
+      }
+      toast.success("Demo failed deployment ready! Opening AI diagnosis...");
+      router.push(`/dashboard/deployments/${data.deploymentId}/logs`);
+    } catch {
+      toast.error("Failed to launch demo");
+    } finally {
+      setDemoLoading(false);
+    }
+  };
 
   useEffect(() => {
     supabase.auth.getUser().then(({ data: { user } }) => {
@@ -209,6 +244,8 @@ export default function DashboardPage() {
         userName={userName}
         onImport={() => router.push("/dashboard/projects/github")}
         onCreate={() => router.push("/dashboard/projects")}
+        onDemo={handleStartDemo}
+        demoLoading={demoLoading}
       />
     );
   }
@@ -279,7 +316,7 @@ export default function DashboardPage() {
               transition={{ delay: i * 0.07 }}
             >
               <Card
-                className="cursor-pointer bg-card/80 backdrop-blur-sm border-border/40 shadow-sm hover:shadow-lg transition-all duration-300 hover:-translate-y-1 hover:scale-[1.02] group"
+                className="cursor-pointer bg-card/80 backdrop-blur-sm border-border/40 shadow-sm hover:shadow-md transition-colors group"
                 onClick={() => router.push(stat.href)}
               >
                 <CardHeader className="pb-2 pt-4 px-4">
@@ -299,6 +336,22 @@ export default function DashboardPage() {
           );
         })}
       </div>
+
+      {/* Instant Drag & Drop Deploy */}
+      <Card className="border-border/60">
+        <CardHeader className="py-4 px-5 flex flex-row items-center justify-between">
+          <div>
+            <CardTitle className="text-base font-semibold">Instant Drag &amp; Drop Deploy</CardTitle>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Drop any Vite + React, Next.js, or Static folder or .zip — node_modules is skipped automatically
+            </p>
+          </div>
+          <Badge variant="outline" className="text-[11px]">Zero Config</Badge>
+        </CardHeader>
+        <CardContent className="px-5 pb-5">
+          <DragDropUploader />
+        </CardContent>
+      </Card>
 
       {/* Recent Deployments */}
       <Card className="border-border/60">
@@ -327,7 +380,7 @@ export default function DashboardPage() {
                   animate={{ opacity: 1, x: 0 }}
                   transition={{ delay: i * 0.04 }}
                   onClick={() => router.push(`/dashboard/deployments/${deploy.id}/logs`)}
-                  className="group flex items-center justify-between p-3.5 rounded-xl border border-border/40 bg-card/50 hover:bg-card hover:border-border/80 hover:shadow-md cursor-pointer transition-all duration-300 hover:scale-[1.01]"
+                  className="group flex items-center justify-between p-3.5 rounded-xl border border-border/40 bg-card/50 hover:bg-card hover:border-border/80 hover:shadow-sm cursor-pointer transition-colors"
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <StatusBadge status={deploy.status} />
@@ -391,7 +444,7 @@ export default function DashboardPage() {
                 transition={{ delay: i * 0.06 }}
               >
                 <Card
-                  className="cursor-pointer bg-card/80 backdrop-blur-sm border-border/40 shadow-sm hover:shadow-xl transition-all duration-300 hover:-translate-y-1.5 hover:scale-[1.02] hover:border-primary/20 group relative overflow-hidden"
+                  className="cursor-pointer bg-card/80 backdrop-blur-sm border-border/40 shadow-sm hover:shadow-md transition-colors hover:border-primary/20 group relative overflow-hidden"
                   onClick={() => router.push(`/dashboard/projects/${project.id}`)}
                 >
                   <div className="absolute inset-0 bg-gradient-to-br from-primary/0 via-primary/0 to-primary/5 opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none" />
@@ -436,7 +489,7 @@ export default function DashboardPage() {
           {/* Add project card */}
           <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: projects.slice(0, 6).length * 0.06 }}>
             <Card
-              className="cursor-pointer border-dashed border-border/60 bg-transparent hover:border-primary/50 hover:bg-primary/5 shadow-sm hover:shadow-md transition-all duration-300 hover:-translate-y-1 hover:scale-[1.02] group"
+              className="cursor-pointer border-dashed border-border/60 bg-transparent hover:border-primary/50 hover:bg-primary/5 shadow-sm hover:shadow-md transition-colors group"
               onClick={() => router.push("/dashboard/projects")}
             >
               <CardContent className="p-4 flex flex-col items-center justify-center text-center h-full min-h-[120px]">

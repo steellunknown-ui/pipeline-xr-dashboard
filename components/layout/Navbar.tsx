@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { motion } from "framer-motion";
 import { useState, useEffect } from "react";
+import { useTheme } from "next-themes";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { createClient } from "@/lib/supabase-browser";
 import { supabase } from "@/lib/supabase-browser";
@@ -34,13 +35,13 @@ const useScrollState = () => {
   useEffect(() => {
     const handleScroll = () => {
       const currentScrollY = window.scrollY;
-      
+
       if (currentScrollY > lastScrollY && currentScrollY > 80) {
         setHidden(true);
       } else {
         setHidden(false);
       }
-      
+
       setLastScrollY(currentScrollY);
     };
 
@@ -72,11 +73,14 @@ const useScrollState = () => {
 };
 
 export const Navbar = () => {
-  const { hidden, lightMode } = useScrollState();
+  const { hidden, lightMode: scrolledPastHero } = useScrollState();
+  const { resolvedTheme } = useTheme();
+  const [mounted, setMounted] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const router = useRouter();
 
   useEffect(() => {
+    setMounted(true);
     supabase.auth.getUser().then(({ data: { user } }) => {
       setUser(user || null);
     });
@@ -88,7 +92,10 @@ export const Navbar = () => {
     return () => subscription.unsubscribe();
   }, []);
 
+  const lightMode = (mounted ? resolvedTheme !== "dark" : true) || scrolledPastHero;
+
   const handleSignOut = async () => {
+    await fetch("/api/auth/session-stamp", { method: "DELETE" }).catch(() => { });
     await supabase.auth.signOut();
     toast.success("Logged out successfully");
     router.push("/");
@@ -101,20 +108,19 @@ export const Navbar = () => {
   return (
     <motion.nav
       initial={{ y: -20, opacity: 0 }}
-      animate={{ 
-        y: hidden ? -80 : 0, 
-        opacity: hidden ? 0 : 1 
+      animate={{
+        y: hidden ? -80 : 0,
+        opacity: hidden ? 0 : 1
       }}
       transition={{ duration: 0.35, ease: "easeOut" }}
-      className={`fixed left-0 top-0 z-50 w-full backdrop-blur-xl transition-all duration-300 ${
-        lightMode
+      className={`fixed left-0 top-0 z-50 w-full backdrop-blur-xl transition-all duration-300 ${lightMode
           ? "border-b border-black/10 bg-white/80 shadow-[0_2px_15px_rgba(0,0,0,0.15)]"
           : "border-b border-white/10 bg-black/10"
-      }`}
+        }`}
     >
       <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-2">
-        <Link 
-          href="/" 
+        <Link
+          href="/"
           className="transition-colors duration-300 flex items-center"
         >
           <Image src="/images/logo-full.png" alt="Pipeline XR" width={400} height={100} className={`object-contain h-12 w-auto scale-[2.2] origin-left pl-2 ${lightMode ? '' : 'invert'}`} />
@@ -122,18 +128,17 @@ export const Navbar = () => {
 
         <div className="flex items-center gap-8">
           {navLinks.map((link) => (
-            <motion.div key={link.name} whileHover={{ scale: 1.05 }}>
+            <div key={link.name}>
               <Link
                 href={link.href}
-                className={`relative text-sm transition-colors duration-300 after:absolute after:bottom-0 after:left-0 after:h-[2px] after:w-0 after:transition-all after:duration-300 hover:after:w-full ${
-                  lightMode
+                className={`relative text-sm transition-colors duration-300 after:absolute after:bottom-0 after:left-0 after:h-[2px] after:w-0 after:transition-all after:duration-300 hover:after:w-full ${lightMode
                     ? "text-black/90 hover:text-black after:bg-black"
                     : "text-white/90 hover:text-white after:bg-white"
-                }`}
+                  }`}
               >
                 {link.name}
               </Link>
-            </motion.div>
+            </div>
           ))}
         </div>
 
@@ -151,9 +156,8 @@ export const Navbar = () => {
                     className="h-8 w-8 rounded-full border-2 border-border"
                   />
                 ) : (
-                  <div className={`flex h-8 w-8 items-center justify-center rounded-full border-2 ${
-                    lightMode ? "bg-black/10 border-black/20" : "bg-white/10 border-white/20"
-                  }`}>
+                  <div className={`flex h-8 w-8 items-center justify-center rounded-full border-2 ${lightMode ? "bg-black/10 border-black/20" : "bg-white/10 border-white/20"
+                    }`}>
                     <UserIcon className="h-4 w-4" />
                   </div>
                 )}
@@ -174,21 +178,19 @@ export const Navbar = () => {
             <>
               <Link
                 href="/login"
-                className={`text-sm transition-colors duration-300 ${
-                  lightMode
+                className={`text-sm transition-colors duration-300 ${lightMode
                     ? "text-black/90 hover:text-black"
                     : "text-white/90 hover:text-white"
-                }`}
+                  }`}
               >
                 Login
               </Link>
               <Link
                 href="/signup"
-                className={`rounded-full px-4 py-2 text-sm font-semibold transition-all duration-300 hover:scale-105 ${
-                  lightMode
-                    ? "bg-black text-white"
-                    : "bg-white text-black"
-                }`}
+                className={`rounded-full px-4 py-2 text-sm font-semibold transition-colors ${lightMode
+                    ? "bg-black text-white hover:bg-black/85"
+                    : "bg-white text-black hover:bg-white/90"
+                  }`}
               >
                 Sign Up
               </Link>

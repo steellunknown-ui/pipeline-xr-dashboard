@@ -8,13 +8,11 @@ import {
   Edit3,
   Sun,
   Moon,
-  Key,
-  Copy,
-  RefreshCw,
   Trash2,
   AlertTriangle
 } from "lucide-react";
 import Image from "next/image";
+import { AISettingsSection } from "@/components/settings/AISettingsSection";
 
 export default function SettingsPage() {
   
@@ -24,7 +22,6 @@ export default function SettingsPage() {
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteSuccess, setDeleteSuccess] = useState(false);
-  const [apiKey] = useState("pk_live_****************************a1b2");
 
   useEffect(() => {
     const getUser = async () => {
@@ -39,16 +36,6 @@ export default function SettingsPage() {
     setTheme(newTheme);
     // In a real app, you'd apply the theme to the document
     document.documentElement.classList.toggle("dark", newTheme === "dark");
-  };
-
-  const copyApiKey = () => {
-    navigator.clipboard.writeText("pk_live_1234567890abcdef1234567890abcdefa1b2");
-    // You could add a toast notification here
-  };
-
-  const generateNewKey = () => {
-    // In a real app, this would call an API
-    console.log("Generating new API key...");
   };
 
   const deleteAccount = async () => {
@@ -140,36 +127,8 @@ export default function SettingsPage() {
           </div>
         </div>
 
-        {/* API Keys Section */}
-        <div className="rounded-xl border bg-card p-6 shadow-sm">
-          <h2 className="text-xl font-semibold text-foreground mb-4">
-            API Keys
-          </h2>
-          <div className="space-y-4">
-            <div>
-              <h3 className="font-medium text-foreground mb-2">Production Key</h3>
-              <div className="flex items-center gap-3">
-                <div className="flex-1 font-mono text-sm bg-muted px-3 py-2 rounded-md border">
-                  {apiKey}
-                </div>
-                <button
-                  onClick={copyApiKey}
-                  className="inline-flex items-center gap-2 px-3 py-2 text-sm font-medium text-muted-foreground border border-border rounded-md hover:bg-muted transition-colors"
-                >
-                  <Copy className="h-4 w-4" />
-                  Copy
-                </button>
-              </div>
-            </div>
-            <button
-              onClick={generateNewKey}
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium bg-primary text-primary-foreground rounded-md hover:bg-primary/90 transition-colors"
-            >
-              <RefreshCw className="h-4 w-4" />
-              Generate New Key
-            </button>
-          </div>
-        </div>
+        {/* Custom AI Engine (BYOK) Section */}
+        <AISettingsSection />
 
         {/* Danger Zone Section */}
         <div className="rounded-xl border border-red-200 bg-card p-6 shadow-sm">

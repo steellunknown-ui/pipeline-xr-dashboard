@@ -64,8 +64,8 @@ To enable real-time deployment status updates and logs in Pipeline XR, you **MUS
 
 1. Go to your Vercel Team Dashboard -> **Settings** -> **Webhooks**.
 2. Click **Add Webhook**.
-3. Under **Endpoint URL**, enter the EXACT production URL where your Pipeline XR dashboard is hosted, followed by `/api/webhooks/vercel`. 
-   - Example: `https://your-pipeline-xr-domain.vercel.app/api/webhooks/vercel`
+3. Under **Endpoint URL**, enter the EXACT production URL where your Pipeline XR dashboard is hosted, followed by `/api/webhooks/deployment`. 
+   - Example: `https://your-pipeline-xr-domain.vercel.app/api/webhooks/deployment`
 4. Under **Events**, select the following:
    - `deployment.created`
    - `deployment.succeeded`

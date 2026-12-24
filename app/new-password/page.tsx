@@ -17,12 +17,13 @@ function NewPasswordContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const email = searchParams.get("email");
+  const resetToken = searchParams.get("token");
 
   useEffect(() => {
-    if (!email) {
+    if (!email || !resetToken) {
       router.push("/forgot-password");
     }
-  }, [email, router]);
+  }, [email, resetToken, router]);
 
   const handleUpdatePassword = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -46,7 +47,7 @@ function NewPasswordContent() {
       const response = await fetch("/api/auth/reset-password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, newPassword: password }),
+        body: JSON.stringify({ email, newPassword: password, resetToken }),
       });
 
       const data = await response.json();
@@ -72,21 +73,21 @@ function NewPasswordContent() {
       transition={{ duration: 0.5 }}
       className="relative z-10 w-full max-w-md px-4"
     >
-      <div className="rounded-2xl border border-white/10 bg-white/5 p-8 shadow-2xl backdrop-blur-xl">
+      <div className="rounded-2xl border border-border bg-card/90 dark:border-white/10 dark:bg-white/5 p-8 shadow-xl backdrop-blur-xl">
         <div className="mb-8 text-center">
-          <h1 className="mb-2 text-3xl font-bold text-white">Pipeline XR</h1>
-          <p className="text-sm text-white/60">Create New Password</p>
+          <h1 className="mb-2 text-3xl font-bold text-foreground">Pipeline XR</h1>
+          <p className="text-sm text-muted-foreground">Create New Password</p>
         </div>
 
         {error && (
-          <div className="mb-4 rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-400">
+          <div className="mb-4 rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-600 dark:text-red-400">
             {error}
           </div>
         )}
 
         <form onSubmit={handleUpdatePassword} className="space-y-4">
           <div>
-            <label className="mb-2 block text-sm font-medium text-white/80">
+            <label className="mb-2 block text-sm font-medium text-foreground/80">
               New Password
             </label>
             <div className="relative">
@@ -96,13 +97,13 @@ function NewPasswordContent() {
                 onChange={(e) => setPassword(e.target.value)}
                 required
                 minLength={6}
-                className="w-full rounded-lg border border-white/10 bg-white/5 px-4 py-3 pr-12 text-white placeholder-white/40 backdrop-blur-sm transition-all focus:border-white/30 focus:outline-none focus:ring-2 focus:ring-white/20"
+                className="w-full rounded-lg border border-border bg-background px-4 py-3 pr-12 text-foreground placeholder-muted-foreground transition-colors focus:border-ring focus:outline-none focus:ring-2 focus:ring-ring/20"
                 placeholder="Enter new password"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-white/60 hover:text-white transition-colors"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
               >
                 {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
               </button>
@@ -110,7 +111,7 @@ function NewPasswordContent() {
           </div>
 
           <div>
-            <label className="mb-2 block text-sm font-medium text-white/80">
+            <label className="mb-2 block text-sm font-medium text-foreground/80">
               Confirm Password
             </label>
             <div className="relative">
@@ -120,13 +121,13 @@ function NewPasswordContent() {
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 required
                 minLength={6}
-                className="w-full rounded-lg border border-white/10 bg-white/5 px-4 py-3 pr-12 text-white placeholder-white/40 backdrop-blur-sm transition-all focus:border-white/30 focus:outline-none focus:ring-2 focus:ring-white/20"
+                className="w-full rounded-lg border border-border bg-background px-4 py-3 pr-12 text-foreground placeholder-muted-foreground transition-colors focus:border-ring focus:outline-none focus:ring-2 focus:ring-ring/20"
                 placeholder="Confirm new password"
               />
               <button
                 type="button"
                 onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-white/60 hover:text-white transition-colors"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
               >
                 {showConfirmPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
               </button>
@@ -136,7 +137,7 @@ function NewPasswordContent() {
           <button
             type="submit"
             disabled={loading}
-            className="w-full rounded-lg bg-white px-4 py-3 font-semibold text-black transition-all hover:scale-[1.02] hover:shadow-xl disabled:cursor-not-allowed disabled:opacity-50"
+            className="w-full rounded-lg bg-primary px-4 py-3 font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {loading ? "Updating..." : "Update Password"}
           </button>
@@ -148,12 +149,12 @@ function NewPasswordContent() {
 
 export default function NewPasswordPage() {
   return (
-    <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-black/[0.96] antialiased">
-      <Spotlight className="left-0 top-0 md:left-60 md:-top-20" />
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(120,120,255,0.15),transparent)] blur-3xl" />
-      <div className="absolute inset-0 bg-[linear-gradient(to_right,#4f4f4f2e_1px,transparent_1px),linear-gradient(to_bottom,#4f4f4f2e_1px,transparent_1px)] bg-[size:14px_24px]" />
+    <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-background text-foreground antialiased">
+      <Spotlight className="left-0 top-0 md:left-60 md:-top-20 hidden dark:block" />
+      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(120,120,255,0.10),transparent)] blur-3xl" />
+      <div className="absolute inset-0 bg-[linear-gradient(to_right,#80808018_1px,transparent_1px),linear-gradient(to_bottom,#80808018_1px,transparent_1px)] dark:bg-[linear-gradient(to_right,#4f4f4f2e_1px,transparent_1px),linear-gradient(to_bottom,#4f4f4f2e_1px,transparent_1px)] bg-[size:14px_24px]" />
 
-      <Suspense fallback={<div className="text-white">Loading...</div>}>
+      <Suspense fallback={<div className="text-foreground">Loading...</div>}>
         <NewPasswordContent />
       </Suspense>
     </div>

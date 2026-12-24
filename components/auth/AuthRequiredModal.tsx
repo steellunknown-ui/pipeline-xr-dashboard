@@ -15,10 +15,12 @@ export function AuthRequiredModal({ open, onOpenChange, redirectTo = "/dashboard
   const [error, setError] = useState("");
 
   const handleGithubLogin = async () => {
+    document.cookie = `pxr_auth_redirect=${encodeURIComponent(redirectTo)}; path=/; max-age=300; SameSite=Lax`;
     const { error } = await supabase.auth.signInWithOAuth({
       provider: "github",
       options: {
-        redirectTo: `${window.location.origin}/auth/callback?redirect=${encodeURIComponent(redirectTo)}`,
+        redirectTo: `${window.location.origin}/auth/callback`,
+        scopes: "repo read:user",
       },
     });
 
@@ -28,10 +30,11 @@ export function AuthRequiredModal({ open, onOpenChange, redirectTo = "/dashboard
   };
 
   const handleGoogleLogin = async () => {
+    document.cookie = `pxr_auth_redirect=${encodeURIComponent(redirectTo)}; path=/; max-age=300; SameSite=Lax`;
     const { error } = await supabase.auth.signInWithOAuth({
       provider: "google",
       options: {
-        redirectTo: `${window.location.origin}/auth/callback?redirect=${encodeURIComponent(redirectTo)}`,
+        redirectTo: `${window.location.origin}/auth/callback`,
       },
     });
 
