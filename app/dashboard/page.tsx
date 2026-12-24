@@ -3,37 +3,73 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  Rocket, FolderKanban, CheckCircle2, XCircle, Clock, ArrowRight,
-  Github, Plus, Zap, ExternalLink, RefreshCw, TrendingUp, Activity
+  Activity,
+  ArrowRight,
+  ArrowUpRight,
+  CheckCircle2,
+  Clock,
+  FolderKanban,
+  GitBranch,
+  Github,
+  Plus,
+  RefreshCw,
+  Rocket,
+  RotateCcw,
+  Terminal,
+  TrendingUp,
+  XCircle,
+  Zap,
 } from "lucide-react";
+import { motion } from "framer-motion";
+import { toast } from "sonner";
 import { getProjects, getDeployments } from "./actions";
 import { supabase } from "@/lib/supabase-browser";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import type { Project, DeploymentWithProject } from "@/lib/types/database";
-import { toast } from "sonner";
-import { motion } from "framer-motion";
 import { cn } from "@/lib/utils";
+import type { Project, DeploymentWithProject } from "@/lib/types/database";
 import { DragDropUploader } from "@/components/deployment/DragDropUploader";
+import { RollbackModal } from "@/components/deployment/RollbackModal";
 
-// Status config
 const statusConfig = {
-  success: { label: "Success", icon: CheckCircle2, color: "text-green-500", bg: "bg-green-500/10", badge: "bg-green-500/15 text-green-600 dark:text-green-400 border-green-500/20" },
-  failed: { label: "Failed", icon: XCircle, color: "text-red-500", bg: "bg-red-500/10", badge: "bg-red-500/15 text-red-600 dark:text-red-400 border-red-500/20" },
-  building: { label: "Building", icon: RefreshCw, color: "text-blue-500", bg: "bg-blue-500/10", badge: "bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/20" },
-  pending: { label: "Pending", icon: Clock, color: "text-amber-500", bg: "bg-amber-500/10", badge: "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/20" },
-  cancelled: { label: "Cancelled", icon: XCircle, color: "text-gray-500", bg: "bg-gray-500/10", badge: "bg-gray-500/15 text-gray-600 dark:text-gray-400 border-gray-500/20" },
+  success: {
+    label: "Live",
+    dot: "bg-emerald-500",
+    pill: "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-400",
+  },
+  failed: {
+    label: "Failed",
+    dot: "bg-red-500",
+    pill: "border-red-200 bg-red-50 text-red-700 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-400",
+  },
+  building: {
+    label: "Building",
+    dot: "bg-blue-500 animate-pulse",
+    pill: "border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-900/60 dark:bg-blue-950/50 dark:text-blue-400",
+  },
+  pending: {
+    label: "Queued",
+    dot: "bg-amber-500",
+    pill: "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-400",
+  },
+  cancelled: {
+    label: "Cancelled",
+    dot: "bg-zinc-400",
+    pill: "border-zinc-200 bg-zinc-100 text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-400",
+  },
 };
 
 function StatusBadge({ status }: { status: string }) {
-  const config = statusConfig[status as keyof typeof statusConfig] ?? statusConfig.pending;
-  const Icon = config.icon;
+  const cfg = statusConfig[status as keyof typeof statusConfig] ?? statusConfig.pending;
   return (
-    <span className={cn("inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border", config.badge)}>
-      <Icon className={cn("w-3 h-3", config.color, status === "building" && "animate-spin")} />
-      {config.label}
+    <span
+      className={cn(
+        "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium",
+        cfg.pill
+      )}
+    >
+      <span className={cn("h-1.5 w-1.5 rounded-full", cfg.dot)} />
+      {cfg.label}
     </span>
   );
 }
@@ -48,117 +84,88 @@ function timeAgo(date: string) {
   return `${Math.floor(hrs / 24)}d ago`;
 }
 
-// ─── Empty / First-time State ───────────────────────────────────────────────
+function formatExactDateTime(date?: string) {
+  if (!date) return "Unknown time";
+  return new Date(date).toLocaleString(undefined, {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  });
+}
 
-function WelcomeState({ userName, onImport, onCreate, onDemo, demoLoading }: {
+type DeployFilter = "all" | "passed" | "failed" | "active";
+
+function WelcomeState({
+  userName,
+  onImport,
+  onCreate,
+  onDemo,
+  demoLoading,
+}: {
   userName: string;
   onImport: () => void;
   onCreate: () => void;
   onDemo: () => void;
   demoLoading: boolean;
 }) {
-  const steps = [
-    { icon: Github, label: "Connect a Repo", desc: "Import from GitHub", action: onImport, primary: true },
-    { icon: FolderKanban, label: "Create Project", desc: "Start from scratch", action: onCreate, primary: false },
-  ];
-
   return (
-    <div className="flex flex-col items-center justify-center min-h-[70vh] text-center px-4">
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.5 }}
-        className="max-w-lg w-full space-y-8"
-      >
-        {/* Hero */}
-        <div className="space-y-4">
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-violet-500/10 border border-violet-500/20 text-violet-600 dark:text-violet-400 text-xs font-medium">
-            <Zap className="w-3.5 h-3.5" />
-            Ready to deploy
-          </div>
-          <h1 className="text-4xl font-bold tracking-tight text-foreground">
-            Hey {userName}! 👋
-          </h1>
-          <p className="text-lg text-muted-foreground">
-            Let&apos;s ship your first project. Connect a GitHub repo and we&apos;ll handle the rest.
+    <div className="space-y-6">
+      <div className="rounded-2xl border border-zinc-200 bg-white p-8 dark:border-zinc-800 dark:bg-zinc-900">
+        <div className="max-w-2xl">
+          <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+            Workspace Ready
           </p>
-        </div>
-
-        {/* Action cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {steps.map((step) => {
-            const Icon = step.icon;
-            return (
-              <button
-                key={step.label}
-                onClick={step.action}
-                className={cn(
-                  "group flex flex-col items-center gap-3 p-6 rounded-2xl border transition-all duration-200 text-center",
-                  step.primary
-                    ? "bg-primary text-primary-foreground border-primary hover:opacity-90 shadow-lg shadow-primary/25"
-                    : "bg-card border-border hover:border-primary/40 hover:bg-muted/50"
-                )}
-              >
-                <div className={cn(
-                  "w-12 h-12 rounded-xl flex items-center justify-center",
-                  step.primary ? "bg-primary-foreground/20" : "bg-muted"
-                )}>
-                  <Icon className={cn("w-6 h-6", step.primary ? "text-primary-foreground" : "text-muted-foreground group-hover:text-foreground")} />
-                </div>
-                <div>
-                  <p className={cn("font-semibold text-sm", step.primary ? "text-primary-foreground" : "text-foreground")}>{step.label}</p>
-                  <p className={cn("text-xs mt-0.5", step.primary ? "text-primary-foreground/70" : "text-muted-foreground")}>{step.desc}</p>
-                </div>
-                <ArrowRight className={cn("w-4 h-4 opacity-60 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all", step.primary ? "text-primary-foreground" : "text-muted-foreground")} />
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Demo Sandbox CTA */}
-        <div className="pt-2">
-          <Button
-            variant="outline"
-            onClick={onDemo}
-            disabled={demoLoading}
-            className="w-full gap-2 border-dashed border-violet-500/40 hover:border-violet-500 hover:bg-violet-500/5"
-          >
-            <Zap className="w-4 h-4 text-violet-500" />
-            {demoLoading ? "Creating Demo Sandbox..." : "Try 60s Demo: Watch AI Diagnose a Failed Build"}
-          </Button>
-        </div>
-
-        {/* How it works */}
-        <div className="relative">
-          <div className="absolute inset-0 flex items-center">
-            <div className="w-full border-t border-border" />
-          </div>
-          <div className="relative flex justify-center">
-            <span className="bg-background px-3 text-xs text-muted-foreground">How it works</span>
+          <h1 className="mt-2 text-2xl font-bold tracking-tight text-zinc-950 sm:text-3xl dark:text-white">
+            Welcome, {userName}. Ship your first project.
+          </h1>
+          <p className="mt-2 text-sm leading-relaxed text-zinc-500 dark:text-zinc-400">
+            Import any GitHub repository or drag and drop a full-stack folder directly below.
+            Environment keys stay encrypted, builds stream live, and failed deployments can be
+            auto-diagnosed safely.
+          </p>
+          <div className="mt-6 flex flex-wrap gap-2.5">
+            <Button
+              onClick={onImport}
+              className="bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200"
+            >
+              <Github className="mr-2 h-4 w-4" />
+              Import GitHub Repo
+            </Button>
+            <Button variant="outline" onClick={onCreate}>
+              <Plus className="mr-2 h-4 w-4" />
+              New Project
+            </Button>
+            <Button variant="outline" onClick={onDemo} disabled={demoLoading}>
+              <Zap className="mr-2 h-4 w-4" />
+              {demoLoading ? "Creating demo…" : "Try 60s Failed Build Demo"}
+            </Button>
           </div>
         </div>
+      </div>
 
-        <div className="grid grid-cols-4 gap-2 text-center">
-          {[
-            { step: "1", label: "Connect Repo" },
-            { step: "2", label: "Set ENV Vars" },
-            { step: "3", label: "Deploy" },
-            { step: "4", label: "AI Monitors" },
-          ].map((item, i) => (
-            <div key={i} className="space-y-2">
-              <div className="w-8 h-8 rounded-full bg-muted flex items-center justify-center text-xs font-bold text-muted-foreground mx-auto">
-                {item.step}
-              </div>
-              <p className="text-xs text-muted-foreground leading-tight">{item.label}</p>
-            </div>
-          ))}
+      <div className="rounded-2xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
+        <div className="mb-3 flex items-center justify-between">
+          <div>
+            <h2 className="text-sm font-semibold text-zinc-950 dark:text-white">
+              Instant Drag &amp; Drop Deploy
+            </h2>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+              Drop any Next.js, Vite + React, or static folder / .ZIP — node_modules is skipped
+              automatically.
+            </p>
+          </div>
+          <span className="rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-0.5 text-[11px] font-medium text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+            Zero Config
+          </span>
         </div>
-      </motion.div>
+        <DragDropUploader />
+      </div>
     </div>
   );
 }
-
-// ─── Main Dashboard ──────────────────────────────────────────────────────────
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -167,6 +174,11 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [userName, setUserName] = useState("there");
   const [demoLoading, setDemoLoading] = useState(false);
+  const [deployFilter, setDeployFilter] = useState<DeployFilter>("all");
+  const [rollbackTarget, setRollbackTarget] = useState<{
+    id: string;
+    mode: "self" | "previous";
+  } | null>(null);
 
   const handleStartDemo = async () => {
     setDemoLoading(true);
@@ -209,35 +221,68 @@ export default function DashboardPage() {
       ]);
       if (projectsRes.success) setProjects(projectsRes.data || []);
       if (deploymentsRes.success) setDeployments(deploymentsRes.data || []);
-    } catch {
-      toast.error("Failed to load dashboard");
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "";
+      if (/unexpected response/i.test(msg)) {
+        const retried = sessionStorage.getItem("pxr_action_reload");
+        if (!retried) {
+          sessionStorage.setItem("pxr_action_reload", "1");
+          window.location.reload();
+          return;
+        }
+        sessionStorage.removeItem("pxr_action_reload");
+      }
+      toast.error("Failed to load dashboard — please refresh the page.");
     } finally {
       setLoading(false);
     }
   };
 
-  // Stats
   const totalProjects = projects.length;
   const totalDeploys = deployments.length;
   const successDeploys = deployments.filter((d) => d.status === "success").length;
   const failedDeploys = deployments.filter((d) => d.status === "failed").length;
-  const activeDeploys = deployments.filter((d) => d.status === "building" || d.status === "pending").length;
+  const activeDeploys = deployments.filter(
+    (d) => d.status === "building" || d.status === "pending"
+  ).length;
   const successRate = totalDeploys > 0 ? Math.round((successDeploys / totalDeploys) * 100) : 0;
-  const recentDeploys = deployments.slice(0, 8);
+
+  // Map project -> latest deployment id so older green versions offer "Restore"
+  const latestDeployByProject = new Map<string, string>();
+  for (const d of deployments) {
+    if (d.project_id && !latestDeployByProject.has(d.project_id)) {
+      latestDeployByProject.set(d.project_id, d.id);
+    }
+  }
+  const hasSuccessByProject = new Set(
+    deployments.filter((d) => d.status === "success").map((d) => d.project_id)
+  );
+
+  const filteredDeploys = deployments.filter((d) => {
+    if (deployFilter === "passed") return d.status === "success";
+    if (deployFilter === "failed") return d.status === "failed";
+    if (deployFilter === "active") return d.status === "building" || d.status === "pending";
+    return true;
+  });
+  const recentDeploys = filteredDeploys.slice(0, 8);
 
   if (loading) {
     return (
-      <div className="space-y-6 relative">
-        <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/5 to-transparent -translate-x-[100%] animate-[shimmer_2s_infinite] pointer-events-none z-10" />
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          {[...Array(4)].map((_, i) => <Skeleton key={i} className="h-28 rounded-2xl bg-muted/60" />)}
+      <div className="space-y-6">
+        <Skeleton className="h-12 w-72 rounded-xl" />
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          {[...Array(4)].map((_, i) => (
+            <Skeleton key={i} className="h-24 rounded-xl" />
+          ))}
         </div>
-        <Skeleton className="h-64 rounded-2xl bg-muted/60" />
+        <div className="grid gap-6 lg:grid-cols-12">
+          <Skeleton className="h-80 rounded-xl lg:col-span-7" />
+          <Skeleton className="h-80 rounded-xl lg:col-span-5" />
+        </div>
       </div>
     );
   }
 
-  // Empty state
   if (totalProjects === 0) {
     return (
       <WelcomeState
@@ -250,258 +295,382 @@ export default function DashboardPage() {
     );
   }
 
-  // Stats cards data
+  const greeting =
+    new Date().getHours() < 12
+      ? "Good morning"
+      : new Date().getHours() < 17
+      ? "Good afternoon"
+      : "Good evening";
+
   const stats = [
     {
       label: "Projects",
       value: totalProjects,
+      sub: activeDeploys > 0 ? `${activeDeploys} deploying` : "All idle",
       icon: FolderKanban,
       href: "/dashboard/projects",
-      sub: `${activeDeploys > 0 ? `${activeDeploys} deploying` : "all idle"}`,
     },
     {
-      label: "Total Deploys",
+      label: "Deployments",
       value: totalDeploys,
+      sub: `${successDeploys} live`,
       icon: Rocket,
       href: "/dashboard/deployments",
-      sub: `${successDeploys} succeeded`,
     },
     {
       label: "Success Rate",
       value: `${successRate}%`,
+      sub: totalDeploys > 0 ? `${failedDeploys} failed` : "No deploys yet",
       icon: TrendingUp,
       href: "/dashboard/deployments",
-      sub: totalDeploys > 0 ? `${failedDeploys} failed` : "no deploys yet",
     },
     {
       label: "Active Now",
       value: activeDeploys,
+      sub: activeDeploys > 0 ? "Building" : "Queue clear",
       icon: Activity,
       href: "/dashboard/deployments",
-      sub: activeDeploys > 0 ? "in progress" : "nothing running",
     },
   ];
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
+      {/* Page Header */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">
-            Good {new Date().getHours() < 12 ? "morning" : new Date().getHours() < 17 ? "afternoon" : "evening"}, {userName} 👋
+          <h1 className="text-xl font-bold tracking-tight text-zinc-950 sm:text-2xl dark:text-white">
+            {greeting}, {userName}
           </h1>
-          <p className="text-sm text-muted-foreground mt-0.5">Here&apos;s what&apos;s happening with your projects</p>
+          <p className="mt-0.5 text-sm text-zinc-500 dark:text-zinc-400">
+            Monitor deployments, ship updates, and recover failed builds from one place.
+          </p>
         </div>
-        <div className="flex gap-2">
-          <Button size="sm" variant="outline" onClick={() => router.push("/dashboard/projects/github")}>
-            <Github className="w-4 h-4 mr-1.5" />
+        <div className="flex items-center gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => loadData()}
+            title="Refresh"
+            className="h-9 px-2.5"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => router.push("/dashboard/projects/github")}
+            className="h-9"
+          >
+            <Github className="mr-1.5 h-3.5 w-3.5" />
             Import Repo
           </Button>
-          <Button size="sm" onClick={() => router.push("/dashboard/projects")}>
-            <Plus className="w-4 h-4 mr-1.5" />
+          <Button
+            size="sm"
+            onClick={() => router.push("/dashboard/projects")}
+            className="h-9 bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200"
+          >
+            <Plus className="mr-1.5 h-3.5 w-3.5" />
             New Project
           </Button>
         </div>
       </div>
 
-      {/* Stat cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* KPI Strip */}
+      <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
         {stats.map((stat, i) => {
           const Icon = stat.icon;
           return (
-            <motion.div
+            <motion.button
               key={stat.label}
-              initial={{ opacity: 0, y: 16 }}
+              type="button"
+              initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: i * 0.07 }}
+              transition={{ delay: i * 0.04, duration: 0.2 }}
+              onClick={() => router.push(stat.href)}
+              className="group rounded-xl border border-zinc-200 bg-white p-4 text-left transition-all hover:border-zinc-300 hover:shadow-sm dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-700"
             >
-              <Card
-                className="cursor-pointer bg-card/80 backdrop-blur-sm border-border/40 shadow-sm hover:shadow-md transition-colors group"
-                onClick={() => router.push(stat.href)}
-              >
-                <CardHeader className="pb-2 pt-4 px-4">
-                  <div className="flex items-center justify-between">
-                    <CardTitle className="text-xs font-medium text-muted-foreground">{stat.label}</CardTitle>
-                    <div className="w-8 h-8 rounded-lg bg-muted/50 group-hover:bg-primary/10 transition-colors flex items-center justify-center">
-                      <Icon className="w-4 h-4 text-foreground group-hover:text-primary transition-colors" />
-                    </div>
-                  </div>
-                </CardHeader>
-                <CardContent className="px-4 pb-4">
-                  <div className="text-2xl font-bold">{stat.value}</div>
-                  <p className="text-xs text-muted-foreground mt-0.5">{stat.sub}</p>
-                </CardContent>
-              </Card>
-            </motion.div>
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                  {stat.label}
+                </span>
+                <Icon className="h-4 w-4 text-zinc-400 transition-colors group-hover:text-zinc-900 dark:group-hover:text-white" />
+              </div>
+              <div className="mt-2.5 flex items-baseline justify-between gap-2">
+                <span className="text-2xl font-bold tabular-nums tracking-tight text-zinc-950 dark:text-white">
+                  {stat.value}
+                </span>
+                <span className="text-[11px] text-zinc-400">{stat.sub}</span>
+              </div>
+            </motion.button>
           );
         })}
       </div>
 
-      {/* Instant Drag & Drop Deploy */}
-      <Card className="border-border/60">
-        <CardHeader className="py-4 px-5 flex flex-row items-center justify-between">
-          <div>
-            <CardTitle className="text-base font-semibold">Instant Drag &amp; Drop Deploy</CardTitle>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              Drop any Vite + React, Next.js, or Static folder or .zip — node_modules is skipped automatically
-            </p>
-          </div>
-          <Badge variant="outline" className="text-[11px]">Zero Config</Badge>
-        </CardHeader>
-        <CardContent className="px-5 pb-5">
-          <DragDropUploader />
-        </CardContent>
-      </Card>
-
-      {/* Recent Deployments */}
-      <Card className="border-border/60">
-        <CardHeader className="flex flex-row items-center justify-between py-4 px-5">
-          <CardTitle className="text-base font-semibold">Recent Deployments</CardTitle>
-          <Button size="sm" variant="ghost" onClick={() => router.push("/dashboard/deployments")} className="text-muted-foreground hover:text-foreground">
-            View all
-            <ArrowRight className="w-3.5 h-3.5 ml-1" />
-          </Button>
-        </CardHeader>
-        <CardContent className="px-5 pb-5">
-          {recentDeploys.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-12 text-center">
-              <div className="w-12 h-12 rounded-xl bg-muted flex items-center justify-center mb-3">
-                <Rocket className="w-6 h-6 text-muted-foreground" />
+      {/* Main 12-col Content Grid */}
+      <div className="grid gap-6 lg:grid-cols-12">
+        {/* Left Column: Deploy Dropzone + Recent Deployments */}
+        <div className="space-y-6 lg:col-span-7">
+          {/* Instant Drag & Drop */}
+          <section className="rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-zinc-950 dark:text-white">
+                  Instant Drag &amp; Drop Deploy
+                </h2>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                  Drop a Next.js, Vite + React, or static folder / .ZIP — node_modules is skipped.
+                </p>
               </div>
-              <p className="font-medium text-sm text-foreground">No deployments yet</p>
-              <p className="text-xs text-muted-foreground mt-1">Go to a project and click Deploy</p>
+              <span className="shrink-0 rounded-full border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[10.5px] font-medium text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+                Zero Config
+              </span>
             </div>
-          ) : (
-            <div className="space-y-2">
-              {recentDeploys.map((deploy, i) => (
-                <motion.div
-                  key={deploy.id}
-                  initial={{ opacity: 0, x: -8 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: i * 0.04 }}
-                  onClick={() => router.push(`/dashboard/deployments/${deploy.id}/logs`)}
-                  className="group flex items-center justify-between p-3.5 rounded-xl border border-border/40 bg-card/50 hover:bg-card hover:border-border/80 hover:shadow-sm cursor-pointer transition-colors"
+            <DragDropUploader />
+          </section>
+
+          {/* Recent Deployments */}
+          <section className="overflow-hidden rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+            <div className="flex flex-col gap-3 border-b border-zinc-100 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between dark:border-zinc-800">
+              <div className="flex items-center gap-3">
+                <h2 className="text-sm font-semibold text-zinc-950 dark:text-white">
+                  Recent Deployments
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => router.push("/dashboard/deployments")}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-zinc-500 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white"
                 >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <StatusBadge status={deploy.status} />
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-foreground truncate">
-                        {(deploy as any).projects?.name ?? "Unknown Project"}
-                      </p>
-                      <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
-                        <span className="font-mono">{deploy.branch}</span>
-                        <span>•</span>
-                        <span>{timeAgo(deploy.created_at)}</span>
+                  View all
+                  <ArrowRight className="h-3 w-3" />
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-1">
+                {([
+                  { id: "all", label: "All", count: totalDeploys },
+                  { id: "passed", label: "Passed", count: successDeploys },
+                  { id: "failed", label: "Failed", count: failedDeploys },
+                  { id: "active", label: "Active", count: activeDeploys },
+                ] as const).map((tab) => {
+                  const active = deployFilter === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setDeployFilter(tab.id)}
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors",
+                        active
+                          ? tab.id === "passed"
+                            ? "border-emerald-600 bg-emerald-600 text-white"
+                            : tab.id === "failed"
+                            ? "border-red-600 bg-red-600 text-white"
+                            : "border-zinc-950 bg-zinc-950 text-white dark:border-white dark:bg-white dark:text-zinc-950"
+                          : "border-zinc-200 bg-zinc-50 text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800"
+                      )}
+                    >
+                      <span>{tab.label}</span>
+                      <span className="tabular-nums opacity-75">{tab.count}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {recentDeploys.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-12 text-center">
+                <Rocket className="mb-2 h-6 w-6 text-zinc-300 dark:text-zinc-600" />
+                <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
+                  {deployFilter === "all"
+                    ? "No deployments yet"
+                    : `No ${deployFilter} deployments`}
+                </p>
+                <p className="mt-0.5 text-xs text-zinc-400">
+                  {deployFilter === "all"
+                    ? "Open a project or drop a folder above to launch your first build."
+                    : "Switch tabs above to inspect other deployment statuses."}
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-zinc-100 dark:divide-zinc-800/80">
+                {recentDeploys.map((deploy) => {
+                  const isOlderSuccess =
+                    deploy.status === "success" &&
+                    latestDeployByProject.get(deploy.project_id) !== deploy.id;
+                  const canRollbackFailed =
+                    deploy.status === "failed" &&
+                    hasSuccessByProject.has(deploy.project_id);
+                  return (
+                    <div
+                      key={deploy.id}
+                      onClick={() => router.push(`/dashboard/deployments/${deploy.id}/logs`)}
+                      className="group flex cursor-pointer items-center justify-between gap-3 px-5 py-3 transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/40"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="truncate text-[13px] font-semibold text-zinc-900 dark:text-zinc-100">
+                            {(deploy as any).projects?.name ?? "Unnamed Project"}
+                          </p>
+                          <StatusBadge status={deploy.status} />
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-zinc-500 dark:text-zinc-400">
+                          <span className="inline-flex items-center gap-1 font-mono">
+                            <GitBranch className="h-3 w-3" />
+                            {deploy.branch || "main"}
+                          </span>
+                          <span>·</span>
+                          <span className="tabular-nums">
+                            {formatExactDateTime(deploy.created_at)}
+                          </span>
+                          <span className="text-zinc-400">({timeAgo(deploy.created_at)})</span>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {(canRollbackFailed || isOlderSuccess) && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setRollbackTarget({
+                                id: deploy.id,
+                                mode: canRollbackFailed ? "previous" : "self",
+                              });
+                            }}
+                            className="inline-flex h-7 items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 text-[11px] font-medium text-zinc-700 transition-colors hover:border-zinc-400 hover:bg-zinc-100 hover:text-zinc-950 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                            title={
+                              canRollbackFailed
+                                ? "Roll back to last working version"
+                                : "Restore this older working version"
+                            }
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                            <span className="hidden sm:inline">Rollback</span>
+                          </button>
+                        )}
+                        {deploy.status === "success" && deploy.alias_url && (
+                          <a
+                            href={deploy.alias_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-zinc-200/70 hover:text-zinc-900 dark:hover:bg-zinc-700 dark:hover:text-white"
+                            title="Open live site"
+                          >
+                            <ArrowUpRight className="h-3.5 w-3.5" />
+                          </a>
+                        )}
+                        <ArrowRight className="h-3.5 w-3.5 text-zinc-300 transition-transform group-hover:translate-x-0.5 group-hover:text-zinc-600 dark:text-zinc-600 dark:group-hover:text-zinc-300" />
                       </div>
                     </div>
-                  </div>
-                  <div className="flex items-center gap-2 flex-shrink-0">
-                    {deploy.status === "success" && (
-                      <a
-                        href={deploy.alias_url || '#'}
-                        target={deploy.alias_url ? "_blank" : undefined}
-                        rel={deploy.alias_url ? "noopener noreferrer" : undefined}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (!deploy.alias_url) e.preventDefault();
-                        }}
-                        className={`p-1.5 rounded-md transition-colors inline-flex items-center justify-center ${
-                          deploy.alias_url 
-                            ? 'text-muted-foreground hover:text-foreground hover:bg-muted' 
-                            : 'text-muted-foreground/30 cursor-not-allowed'
-                        }`}
-                        title={!deploy.alias_url ? 'Production URL unavailable' : 'Visit Site'}
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                      </a>
-                    )}
-                    <ArrowRight className="w-4 h-4 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
-                  </div>
-                </motion.div>
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Recent Projects */}
-      <div>
-        <div className="flex items-center justify-between mb-3">
-          <h2 className="text-base font-semibold">Your Projects</h2>
-          <Button size="sm" variant="ghost" onClick={() => router.push("/dashboard/projects")} className="text-muted-foreground hover:text-foreground">
-            View all
-            <ArrowRight className="w-3.5 h-3.5 ml-1" />
-          </Button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {projects.slice(0, 6).map((project, i) => {
-            const lastDeploy = deployments.find((d) => d.project_id === project.id);
-            return (
-              <motion.div
-                key={project.id}
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: i * 0.06 }}
-              >
-                <Card
-                  className="cursor-pointer bg-card/80 backdrop-blur-sm border-border/40 shadow-sm hover:shadow-md transition-colors hover:border-primary/20 group relative overflow-hidden"
-                  onClick={() => router.push(`/dashboard/projects/${project.id}`)}
-                >
-                  <div className="absolute inset-0 bg-gradient-to-br from-primary/0 via-primary/0 to-primary/5 opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none" />
-                  <CardContent className="p-4">
-                    <div className="flex items-start justify-between gap-3 mb-3">
-                      <div className="w-9 h-9 rounded-lg bg-muted border border-border flex items-center justify-center flex-shrink-0">
-                        <span className="text-foreground font-bold text-sm">
-                          {project.name.charAt(0).toUpperCase()}
-                        </span>
-                      </div>
-                      {lastDeploy && <StatusBadge status={lastDeploy.status} />}
-                    </div>
-                    <p className="font-semibold text-sm text-foreground truncate">{project.name}</p>
-                    {(project as any).github_repo_full_name ? (
-                      <p className="text-xs text-muted-foreground mt-0.5 truncate flex items-center gap-1">
-                        <Github className="w-3 h-3 flex-shrink-0" />
-                        {(project as any).github_repo_full_name}
-                      </p>
-                    ) : (
-                      <p className="text-xs text-muted-foreground/60 mt-0.5">No repo connected</p>
-                    )}
-                    <div className="flex items-center justify-between mt-3 pt-3 border-t border-border/50">
-                      <span className="text-xs text-muted-foreground">
-                        {lastDeploy ? timeAgo(lastDeploy.created_at) : "Never deployed"}
-                      </span>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-7 text-xs px-2 opacity-0 group-hover:opacity-100 transition-opacity"
-                        onClick={(e) => { e.stopPropagation(); router.push(`/dashboard/projects/${project.id}/settings`); }}
-                      >
-                        <Rocket className="w-3 h-3 mr-1" />
-                        Deploy
-                      </Button>
-                    </div>
-                  </CardContent>
-                </Card>
-              </motion.div>
-            );
-          })}
 
-          {/* Add project card */}
-          <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: projects.slice(0, 6).length * 0.06 }}>
-            <Card
-              className="cursor-pointer border-dashed border-border/60 bg-transparent hover:border-primary/50 hover:bg-primary/5 shadow-sm hover:shadow-md transition-colors group"
-              onClick={() => router.push("/dashboard/projects")}
-            >
-              <CardContent className="p-4 flex flex-col items-center justify-center text-center h-full min-h-[120px]">
-                <div className="w-9 h-9 rounded-lg border-2 border-dashed border-border group-hover:border-primary/40 flex items-center justify-center mb-2 transition-colors">
-                  <Plus className="w-4 h-4 text-muted-foreground group-hover:text-primary transition-colors" />
-                </div>
-                <p className="text-sm font-medium text-muted-foreground group-hover:text-foreground transition-colors">New Project</p>
-              </CardContent>
-            </Card>
-          </motion.div>
+        {/* Right Column: Projects List + Quick Actions */}
+        <div className="space-y-6 lg:col-span-5">
+          {/* Projects */}
+          <section className="overflow-hidden rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+            <div className="flex items-center justify-between border-b border-zinc-100 px-5 py-3.5 dark:border-zinc-800">
+              <h2 className="text-sm font-semibold text-zinc-950 dark:text-white">
+                Your Projects
+              </h2>
+              <button
+                type="button"
+                onClick={() => router.push("/dashboard/projects")}
+                className="inline-flex items-center gap-1 text-xs font-medium text-zinc-500 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white"
+              >
+                View all
+                <ArrowRight className="h-3 w-3" />
+              </button>
+            </div>
+            <div className="divide-y divide-zinc-100 dark:divide-zinc-800/80">
+              {projects.slice(0, 6).map((project) => {
+                const lastDeploy = deployments.find((d) => d.project_id === project.id);
+                return (
+                  <div
+                    key={project.id}
+                    onClick={() => router.push(`/dashboard/projects/${project.id}`)}
+                    className="group flex cursor-pointer items-center justify-between gap-3 px-5 py-3 transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/40"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-zinc-200 bg-zinc-50 text-xs font-bold text-zinc-800 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200">
+                        {project.name.charAt(0).toUpperCase()}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="truncate text-[13px] font-semibold text-zinc-900 dark:text-zinc-100">
+                          {project.name}
+                        </p>
+                        <p className="truncate text-[11.5px] text-zinc-500 dark:text-zinc-400">
+                          {(project as any).github_repo_full_name || "Uploaded archive"}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      {lastDeploy ? (
+                        <StatusBadge status={lastDeploy.status} />
+                      ) : (
+                        <span className="text-[11px] text-zinc-400">Draft</span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Quick Actions */}
+          <section className="rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
+            <h2 className="mb-3 text-sm font-semibold text-zinc-950 dark:text-white">
+              Quick Actions
+            </h2>
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => router.push("/dashboard/projects/github")}
+                className="flex w-full items-center gap-3 rounded-lg border border-zinc-200 bg-zinc-50/70 px-3.5 py-2.5 text-left text-[13px] font-medium text-zinc-800 transition-colors hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-950/50 dark:text-zinc-200 dark:hover:bg-zinc-800"
+              >
+                <Github className="h-4 w-4 text-zinc-500" />
+                <span>Browse &amp; import GitHub repositories</span>
+                <ArrowRight className="ml-auto h-3.5 w-3.5 text-zinc-400" />
+              </button>
+              <button
+                type="button"
+                onClick={() => router.push("/dashboard/ai")}
+                className="flex w-full items-center gap-3 rounded-lg border border-zinc-200 bg-zinc-50/70 px-3.5 py-2.5 text-left text-[13px] font-medium text-zinc-800 transition-colors hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-950/50 dark:text-zinc-200 dark:hover:bg-zinc-800"
+              >
+                <Terminal className="h-4 w-4 text-zinc-500" />
+                <span>Open XR DevOps AI Copilot</span>
+                <ArrowRight className="ml-auto h-3.5 w-3.5 text-zinc-400" />
+              </button>
+              <button
+                type="button"
+                onClick={handleStartDemo}
+                disabled={demoLoading}
+                className="flex w-full items-center gap-3 rounded-lg border border-dashed border-zinc-300 bg-transparent px-3.5 py-2.5 text-left text-[13px] font-medium text-zinc-700 transition-colors hover:border-zinc-400 hover:bg-zinc-50 disabled:opacity-60 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800/60"
+              >
+                <Zap className="h-4 w-4 text-zinc-500" />
+                <span>
+                  {demoLoading
+                    ? "Creating demo sandbox…"
+                    : "Try 60s demo: auto-fix a failed build"}
+                </span>
+                <ArrowRight className="ml-auto h-3.5 w-3.5 text-zinc-400" />
+              </button>
+            </div>
+          </section>
         </div>
       </div>
+      <RollbackModal
+        open={Boolean(rollbackTarget)}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setRollbackTarget(null);
+        }}
+        deploymentId={rollbackTarget?.id || null}
+        mode={rollbackTarget?.mode || "previous"}
+      />
     </div>
   );
 }

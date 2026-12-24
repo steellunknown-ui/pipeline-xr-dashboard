@@ -23,9 +23,9 @@ const FEATURES = [
   },
   {
     icon: Terminal,
-    title: "Hybrid Verification Sandbox",
+    title: "Multi-Language Cloud Sandbox",
     description:
-      "Every AI patch passes an isolated build check before touching your main branch or saved project archive.",
+      "Deploy and verify JS/TS, Python (FastAPI, Flask, Django), Go, Ruby, Rust, and static sites in an isolated sandbox that auto-cleans after every check.",
     accent: "text-blue-600 bg-blue-50 border-blue-200 dark:bg-blue-950/40 dark:border-blue-900/60 dark:text-blue-400",
     span: "md:col-span-1",
   },

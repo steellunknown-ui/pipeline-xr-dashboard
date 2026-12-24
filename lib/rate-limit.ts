@@ -54,11 +54,41 @@ export function getClientIp(request: Request): string {
   return "local";
 }
 
+function getBypassUserIds(): Set<string> {
+  const raw = process.env.RATE_LIMIT_BYPASS_USER_IDS || "";
+  return new Set(
+    raw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+  );
+}
+
+/**
+ * Returns true only when the given Supabase user ID is explicitly listed
+ * in the server-only RATE_LIMIT_BYPASS_USER_IDS environment variable.
+ */
+export function isRateLimitBypassed(identifier: string): boolean {
+  if (!identifier) return false;
+  const ids = getBypassUserIds();
+  return ids.size > 0 && ids.has(identifier.trim());
+}
+
 /**
  * Sliding-window rate limiter safe for serverless free-tier MVPs and local dev.
  * Uses bounded in-memory buckets with automatic expiry pruning.
  */
 export function checkRateLimit(identifier: string, rule: RateLimitRule): RateLimitResult {
+  if (isRateLimitBypassed(identifier)) {
+    return {
+      allowed: true,
+      limit: Number.MAX_SAFE_INTEGER,
+      remaining: Number.MAX_SAFE_INTEGER,
+      resetAt: Date.now() + rule.windowMs,
+      retryAfterSeconds: 0,
+    };
+  }
+
   const now = Date.now();
   pruneExpiredBuckets(now);
 

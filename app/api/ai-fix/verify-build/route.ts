@@ -16,6 +16,7 @@ import {
   syncEnvVarsToVercel,
   waitForCloudSandboxDeployment,
 } from "@/lib/vercel-deploy";
+import { detectProjectRuntime } from "@/lib/runtime-detector";
 import { downloadProjectZipBuffer, isZipSourceProject } from "@/lib/project-source";
 import {
   RATE_LIMIT_RULES,
@@ -354,8 +355,21 @@ export async function POST(req: Request) {
             )
             .map((e) => ({ key: e.key, value: decryptSecret(e.value) }));
 
+          const detectedRuntime = detectProjectRuntime({
+            filePaths: Array.from(fileMap.keys()),
+            packageJsonRaw: fileMap.get("package.json")?.toString("utf8") || null,
+            requirementsTxtRaw: fileMap.get("requirements.txt")?.toString("utf8") || null,
+            pyprojectTomlRaw: fileMap.get("pyproject.toml")?.toString("utf8") || null,
+            pipfileRaw: fileMap.get("Pipfile")?.toString("utf8") || null,
+            goModRaw: fileMap.get("go.mod")?.toString("utf8") || null,
+            gemfileRaw: fileMap.get("Gemfile")?.toString("utf8") || null,
+            cargoTomlRaw: fileMap.get("Cargo.toml")?.toString("utf8") || null,
+          });
+
           const useCloudSandbox =
-            process.env.VERCEL === "1" || process.env.PXR_SANDBOX_MODE === "cloud";
+            process.env.VERCEL === "1" ||
+            process.env.PXR_SANDBOX_MODE === "cloud" ||
+            (!detectedRuntime.usesNode && Boolean(process.env.VERCEL_TOKEN || process.env.VERCEL_API_TOKEN));
 
           if (useCloudSandbox) {
             const buildToken = process.env.VERCEL_TOKEN || process.env.VERCEL_API_TOKEN;
@@ -368,7 +382,9 @@ export async function POST(req: Request) {
               project.vercel_project_id ||
               buildNamespacedVercelSlug(user.id, project.name || repo);
 
-            sendLog("☁️ Launching isolated Pipeline XR Cloud Sandbox (preview verification)...");
+            sendLog(
+              `☁️ Launching isolated Pipeline XR Cloud Sandbox (${detectedRuntime.displayName})...`
+            );
             if (decryptedEnvs.length > 0) {
               sendLog(`⚙️ Syncing ${decryptedEnvs.length} encrypted environment variable(s)...`);
               await syncEnvVarsToVercel(buildToken, projectSlug, decryptedEnvs, teamId);

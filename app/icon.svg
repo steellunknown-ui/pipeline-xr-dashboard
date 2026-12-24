@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <rect x="0.5" y="0.5" width="63" height="63" rx="14" fill="#09090B" stroke="#3F3F46" stroke-width="1" />
+  <!-- Enlarged Geometric X -->
+  <polygon points="7.5,14.5 16.8,14.5 34.2,49.5 24.9,49.5" fill="#FFFFFF" />
+  <polygon points="24.9,14.5 34.2,14.5 16.8,49.5 7.5,49.5" fill="#FFFFFF" />
+  <!-- Enlarged Geometric R -->
+  <rect x="35.6" y="14.5" width="7.2" height="35" fill="#FFFFFF" />
+  <rect x="35.6" y="14.5" width="21.0" height="20.4" rx="9.8" fill="#FFFFFF" />
+  <rect x="35.6" y="14.5" width="10.4" height="20.4" fill="#FFFFFF" />
+  <rect x="42.8" y="20.8" width="6.8" height="7.8" rx="3.4" fill="#09090B" />
+  <polygon points="43.8,33.6 50.8,33.6 57.5,49.5 49.4,49.5" fill="#FFFFFF" />
+  <!-- Emerald live status dot -->
+  <circle cx="54.2" cy="9.8" r="4.0" fill="#10B981" />
+</svg>

@@ -1,8 +1,29 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { checkRateLimit, getClientIp } from "../lib/rate-limit.ts";
+import { checkRateLimit, getClientIp, isRateLimitBypassed } from "../lib/rate-limit.ts";
 import { validateCustomDomain } from "../lib/vercel-deploy.ts";
+
+test("isRateLimitBypassed grants unlimited access only to configured owner user IDs", () => {
+  const prev = process.env.RATE_LIMIT_BYPASS_USER_IDS;
+  process.env.RATE_LIMIT_BYPASS_USER_IDS = "owner-uuid-1, owner-uuid-2";
+  try {
+    assert.equal(isRateLimitBypassed("owner-uuid-1"), true);
+    assert.equal(isRateLimitBypassed("owner-uuid-2"), true);
+    assert.equal(isRateLimitBypassed("regular-user-uuid"), false);
+
+    const rule = { id: "owner-bypass-test", limit: 1, windowMs: 60_000 };
+    assert.equal(checkRateLimit("owner-uuid-1", rule).allowed, true);
+    assert.equal(checkRateLimit("owner-uuid-1", rule).allowed, true);
+    assert.equal(checkRateLimit("owner-uuid-1", rule).allowed, true);
+
+    assert.equal(checkRateLimit("regular-user-uuid", rule).allowed, true);
+    assert.equal(checkRateLimit("regular-user-uuid", rule).allowed, false);
+  } finally {
+    if (prev === undefined) delete process.env.RATE_LIMIT_BYPASS_USER_IDS;
+    else process.env.RATE_LIMIT_BYPASS_USER_IDS = prev;
+  }
+});
 
 test("checkRateLimit enforces limit and resets cleanly", async () => {
   const rule = { id: "test-rl", limit: 2, windowMs: 120 };

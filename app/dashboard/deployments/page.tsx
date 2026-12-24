@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, Fragment } from "react";
-import { Eye, GitBranch, Clock, ExternalLink, Plus, Rocket, Github, Brain, AlertTriangle } from "lucide-react";
+import { Eye, GitBranch, Clock, ExternalLink, Plus, Rocket, Github, Brain, AlertTriangle, RotateCcw, RefreshCw } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -24,6 +24,21 @@ import { GitHubProviderModal } from "@/components/modals/GitHubProviderModal";
 import { DisabledComparisonButton } from "@/components/deployment/DisabledComparisonButton";
 import { DegradedModeBanner } from "@/components/system/DegradedModeBanner";
 import { safeFetch } from "@/lib/safe-fetch";
+import { RollbackModal } from "@/components/deployment/RollbackModal";
+
+type DeployStatusFilter = "all" | "passed" | "failed" | "active";
+
+function formatExactTimestamp(iso?: string | null) {
+  if (!iso) return "Recently";
+  return new Date(iso).toLocaleString(undefined, {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  });
+}
 
 const getStatusColor = (status: string) => {
   switch (status) {
@@ -66,6 +81,11 @@ export default function DeploymentsPage() {
   const [showGitHubModal, setShowGitHubModal] = useState(false);
   const [totalDeploymentCount, setTotalDeploymentCount] = useState(0);
   const [isDegraded, setIsDegraded] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<DeployStatusFilter>("all");
+  const [rollbackTarget, setRollbackTarget] = useState<{
+    id: string;
+    mode: "self" | "previous";
+  } | null>(null);
 
 
   useEffect(() => {
@@ -235,23 +255,28 @@ export default function DeploymentsPage() {
 
   return (
     <div className="space-y-6">
-      <GradientBar />
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight text-foreground">
+          <h1 className="text-xl font-bold tracking-tight text-zinc-950 sm:text-2xl dark:text-white">
             Deployments
           </h1>
-          <p className="text-muted-foreground mt-1">
-            Manage and monitor your application deployments
+          <p className="mt-0.5 text-sm text-zinc-500 dark:text-zinc-400">
+            Track passed &amp; failed builds, inspect exact timestamps, and roll back safely.
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="outline" onClick={fetchData} className="h-9 px-2.5" title="Refresh">
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+          </Button>
           <UploadZipButton />
           <Dialog open={open} onOpenChange={setOpen}>
             <DialogTrigger asChild>
-              <Button>
-                <Rocket className="mr-2 h-4 w-4" />
+              <Button
+                size="sm"
+                className="h-9 bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200"
+              >
+                <Rocket className="mr-1.5 h-3.5 w-3.5" />
                 New Deployment
               </Button>
             </DialogTrigger>
@@ -318,6 +343,42 @@ export default function DeploymentsPage() {
         <NoFailuresYet />
       )}
 
+      {hasDeployments ? (
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          {([
+            { id: "all", label: "All", count: deployments.length },
+            { id: "passed", label: "Passed", count: deployments.filter((d) => d.status === "success").length },
+            { id: "failed", label: "Failed", count: deployments.filter((d) => d.status === "failed").length },
+            {
+              id: "active",
+              label: "Active",
+              count: deployments.filter((d) => d.status === "building" || d.status === "pending").length,
+            },
+          ] as const).map((tab) => {
+            const active = statusFilter === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setStatusFilter(tab.id)}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+                  active
+                    ? tab.id === "passed"
+                      ? "border-emerald-600 bg-emerald-600 text-white"
+                      : tab.id === "failed"
+                      ? "border-red-600 bg-red-600 text-white"
+                      : "border-zinc-950 bg-zinc-950 text-white dark:border-white dark:bg-white dark:text-zinc-950"
+                    : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                }`}
+              >
+                <span>{tab.label}</span>
+                <span className="tabular-nums opacity-80">{tab.count}</span>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+
       {loading ? (
         <div className="rounded-xl border bg-card shadow-sm p-6">
           <div className="space-y-4">
@@ -334,23 +395,38 @@ export default function DeploymentsPage() {
         </div>
       ) : hasDeployments ? (
         /* Deployments Table */
-        <div className="rounded-xl border bg-card shadow-sm">
+        <div className="overflow-hidden rounded-2xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
           <div className="overflow-x-auto">
-            <table className="w-full">
+            <table className="w-full text-sm">
               <thead>
-                <tr className="border-b bg-muted/50">
-                  <th className="text-left p-4 font-medium text-muted-foreground">Status</th>
-                  <th className="text-left p-4 font-medium text-muted-foreground">Project</th>
-                  <th className="text-left p-4 font-medium text-muted-foreground">Source</th>
-                  <th className="text-left p-4 font-medium text-muted-foreground">Environment</th>
-                  <th className="text-left p-4 font-medium text-muted-foreground">Branch</th>
-                  <th className="text-left p-4 font-medium text-muted-foreground">Deployed</th>
-                  <th className="text-left p-4 font-medium text-muted-foreground">Run</th>
-                  <th className="text-left p-4 font-medium text-muted-foreground">Actions</th>
+                <tr className="border-b border-zinc-200 bg-zinc-50 text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:border-zinc-800 dark:bg-zinc-950/60 dark:text-zinc-400">
+                  <th className="text-left px-4 py-3">Status</th>
+                  <th className="text-left px-4 py-3">Project</th>
+                  <th className="text-left px-4 py-3">Source</th>
+                  <th className="text-left px-4 py-3">Environment</th>
+                  <th className="text-left px-4 py-3">Branch</th>
+                  <th className="text-left px-4 py-3">Date &amp; Time</th>
+                  <th className="text-left px-4 py-3">Run</th>
+                  <th className="text-left px-4 py-3">Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {deployments.map((deployment) => (
+                {deployments
+                  .filter((d) => {
+                    if (statusFilter === "passed") return d.status === "success";
+                    if (statusFilter === "failed") return d.status === "failed";
+                    if (statusFilter === "active") return d.status === "building" || d.status === "pending";
+                    return true;
+                  })
+                  .map((deployment, _idx, _arr) => {
+                    const latestForProject = deployments.find((x) => x.project_id === deployment.project_id);
+                    const hasSuccessForProject = deployments.some(
+                      (x) => x.project_id === deployment.project_id && x.status === "success"
+                    );
+                    const canRollbackFailed = deployment.status === "failed" && hasSuccessForProject;
+                    const isOlderSuccess =
+                      deployment.status === "success" && latestForProject?.id !== deployment.id;
+                    return (
                   <Fragment key={deployment.id}>
                     <tr
                       className="border-b transition-colors hover:bg-muted/50"
@@ -410,10 +486,10 @@ export default function DeploymentsPage() {
                       </td>
 
                       {/* Timestamp */}
-                      <td className="p-4">
-                        <div className="flex items-center gap-1 text-sm text-muted-foreground">
-                          <Clock className="h-3 w-3" />
-                          {deployment.created_at ? new Date(deployment.created_at).toLocaleString() : 'Recently'}
+                      <td className="p-4 whitespace-nowrap">
+                        <div className="flex items-center gap-1.5 text-xs font-medium text-foreground tabular-nums">
+                          <Clock className="h-3.5 w-3.5 text-muted-foreground" />
+                          {formatExactTimestamp(deployment.created_at)}
                         </div>
                       </td>
 
@@ -442,6 +518,26 @@ export default function DeploymentsPage() {
                             <Brain className="h-3 w-3 mr-1" />
                             Explain
                           </Button>
+                          {(canRollbackFailed || isOlderSuccess) && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() =>
+                                setRollbackTarget({
+                                  id: deployment.id,
+                                  mode: canRollbackFailed ? "previous" : "self",
+                                })
+                              }
+                              title={
+                                canRollbackFailed
+                                  ? "Roll back to last working version"
+                                  : "Restore this previous working version"
+                              }
+                            >
+                              <RotateCcw className="h-3 w-3 mr-1" />
+                              Rollback
+                            </Button>
+                          )}
                           <DisabledComparisonButton deploymentCount={deployments.length} />
                           {deployment.status === "success" && (
                             <Button
@@ -498,7 +594,8 @@ export default function DeploymentsPage() {
                       </tr>
                     )}
                   </Fragment>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -542,6 +639,16 @@ export default function DeploymentsPage() {
         deploymentId={selectedDeploymentId}
         isOpen={showExplanation}
         onClose={() => setShowExplanation(false)}
+      />
+
+      {/* Rollback Confirmation Modal */}
+      <RollbackModal
+        open={Boolean(rollbackTarget)}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setRollbackTarget(null);
+        }}
+        deploymentId={rollbackTarget?.id || null}
+        mode={rollbackTarget?.mode || "previous"}
       />
     </div>
   );

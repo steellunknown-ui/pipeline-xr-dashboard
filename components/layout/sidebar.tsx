@@ -1,41 +1,54 @@
 "use client";
+
 import Link from "next/link";
 import Image from "next/image";
-import { usePathname } from "next/navigation";
-import { cn } from "@/lib/utils";
-import {
-  LayoutDashboard,
-  Rocket,
-  FolderKanban,
-  Key,
-  Activity,
-  Settings,
-  LogOut,
-  ChevronRight,
-} from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
+import {
+  Activity,
+  FolderKanban,
+  Github,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Rocket,
+  Settings,
+  Terminal,
+  X,
+} from "lucide-react";
+import { cn } from "@/lib/utils";
 import { supabase } from "@/lib/supabase-browser";
-import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 
-const navigation = [
+interface SidebarProps {
+  githubUsername?: string | null;
+}
+
+const primaryNav = [
   { name: "Overview", href: "/dashboard", icon: LayoutDashboard, exact: true },
   { name: "Projects", href: "/dashboard/projects", icon: FolderKanban },
   { name: "Deployments", href: "/dashboard/deployments", icon: Rocket },
   { name: "Activity", href: "/dashboard/activity", icon: Activity },
+  { name: "AI Copilot", href: "/dashboard/ai", icon: Terminal },
+];
+
+const secondaryNav = [
+  { name: "GitHub Repos", href: "/dashboard/projects/github", icon: Github },
   { name: "Settings", href: "/dashboard/settings", icon: Settings },
 ];
 
-function isActive(pathname: string, href: string, exact?: boolean) {
+function isRouteActive(pathname: string, href: string, exact?: boolean) {
   if (exact) return pathname === href;
+  if (href === "/dashboard/projects" && pathname.startsWith("/dashboard/projects/github")) {
+    return false;
+  }
   return pathname === href || pathname.startsWith(href + "/");
 }
 
-export function Sidebar() {
+export function Sidebar({ githubUsername }: SidebarProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [expanded, setExpanded] = useState(false);
 
   const handleSignOut = async () => {
     await fetch("/api/auth/session-stamp", { method: "DELETE" }).catch(() => {});
@@ -44,136 +57,161 @@ export function Sidebar() {
     router.push("/");
   };
 
-  const renderNavLinks = (onClick?: () => void) => (
-    <nav className="flex-1 px-3 py-4 space-y-0.5">
-      {navigation.map((item) => {
-        const active = isActive(pathname, item.href, item.exact);
-        return (
+  const renderContent = (onNavigate?: () => void) => (
+    <div className="flex h-full flex-col">
+      {/* Brand */}
+      <div className="flex h-14 items-center justify-between border-b border-zinc-200 px-4 dark:border-zinc-800">
+        <Link
+          href="/dashboard"
+          onClick={onNavigate}
+          className="flex items-center gap-2.5"
+        >
+          <div className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+            <Image
+              src="/images/xr-logo.png"
+              alt="Pipeline XR"
+              width={26}
+              height={26}
+              className="object-contain dark:invert"
+            />
+          </div>
+          <div className="leading-none">
+            <span className="block text-[14px] font-bold tracking-tight text-zinc-950 dark:text-white">
+              Pipeline XR
+            </span>
+            <span className="mt-0.5 block text-[10px] font-medium text-zinc-400">
+              Control Center
+            </span>
+          </div>
+        </Link>
+        <button
+          type="button"
+          onClick={() => setMobileOpen(false)}
+          className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-100 lg:hidden dark:hover:bg-zinc-800"
+          aria-label="Close navigation"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* Navigation */}
+      <div className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
+        <div>
+          <p className="mb-1.5 px-2.5 text-[10.5px] font-semibold uppercase tracking-wider text-zinc-400">
+            Workspace
+          </p>
+          <nav className="space-y-0.5">
+            {primaryNav.map((item) => {
+              const active = isRouteActive(pathname, item.href, item.exact);
+              return (
+                <Link
+                  key={item.name}
+                  href={item.href}
+                  onClick={onNavigate}
+                  className={cn(
+                    "flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors",
+                    active
+                      ? "bg-zinc-950 text-white shadow-xs dark:bg-white dark:text-zinc-950"
+                      : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800/80 dark:hover:text-white"
+                  )}
+                >
+                  <item.icon className="h-4 w-4 shrink-0" />
+                  <span className="truncate">{item.name}</span>
+                </Link>
+              );
+            })}
+          </nav>
+        </div>
+
+        <div>
+          <p className="mb-1.5 px-2.5 text-[10.5px] font-semibold uppercase tracking-wider text-zinc-400">
+            Configuration
+          </p>
+          <nav className="space-y-0.5">
+            {secondaryNav.map((item) => {
+              const active = isRouteActive(pathname, item.href);
+              return (
+                <Link
+                  key={item.name}
+                  href={item.href}
+                  onClick={onNavigate}
+                  className={cn(
+                    "flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors",
+                    active
+                      ? "bg-zinc-950 text-white shadow-xs dark:bg-white dark:text-zinc-950"
+                      : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800/80 dark:hover:text-white"
+                  )}
+                >
+                  <item.icon className="h-4 w-4 shrink-0" />
+                  <span className="truncate">{item.name}</span>
+                </Link>
+              );
+            })}
+          </nav>
+        </div>
+      </div>
+
+      {/* Footer: Connected GitHub + Sign Out */}
+      <div className="border-t border-zinc-200 p-3 space-y-2 dark:border-zinc-800">
+        {githubUsername && (
           <Link
-            key={item.name}
-            href={item.href}
-            onClick={onClick}
-            className={cn(
-              "group flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-150",
-              active
-                ? "bg-primary text-primary-foreground shadow-sm"
-                : "text-muted-foreground hover:text-foreground hover:bg-muted/70"
-            )}
+            href="/dashboard/projects/github"
+            onClick={onNavigate}
+            className="flex items-center gap-2 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-2 text-xs transition-colors hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:bg-zinc-800"
           >
-            <item.icon className={cn("h-4 w-4 flex-shrink-0", active ? "text-primary-foreground" : "text-muted-foreground group-hover:text-foreground")} />
-            <span className="truncate">{item.name}</span>
-            {active && <ChevronRight className="ml-auto h-3.5 w-3.5 opacity-60" />}
+            <Github className="h-3.5 w-3.5 shrink-0 text-zinc-700 dark:text-zinc-300" />
+            <span className="truncate font-medium text-zinc-800 dark:text-zinc-200">
+              @{githubUsername}
+            </span>
+            <span className="ml-auto h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
           </Link>
-        );
-      })}
-    </nav>
+        )}
+        <button
+          type="button"
+          onClick={handleSignOut}
+          className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium text-zinc-500 transition-colors hover:bg-red-50 hover:text-red-600 dark:text-zinc-400 dark:hover:bg-red-950/40 dark:hover:text-red-400"
+        >
+          <LogOut className="h-4 w-4 shrink-0" />
+          <span>Sign Out</span>
+        </button>
+      </div>
+    </div>
   );
 
   return (
     <>
-      {/* Mobile toggle */}
+      {/* Mobile trigger */}
       <button
-        onClick={() => setMobileOpen(!mobileOpen)}
-        className="fixed top-4 left-4 z-50 p-2 rounded-lg bg-background border border-border shadow-sm lg:hidden"
-        aria-label="Toggle menu"
+        type="button"
+        onClick={() => setMobileOpen(true)}
+        className="fixed left-3 top-3 z-40 inline-flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-700 shadow-xs lg:hidden dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200"
+        aria-label="Open menu"
       >
-        <div className="w-4 h-0.5 bg-foreground mb-1 transition-all" style={{ transform: mobileOpen ? "rotate(45deg) translate(2px, 2px)" : "none" }} />
-        <div className="w-4 h-0.5 bg-foreground mb-1 transition-all" style={{ opacity: mobileOpen ? 0 : 1 }} />
-        <div className="w-4 h-0.5 bg-foreground transition-all" style={{ transform: mobileOpen ? "rotate(-45deg) translate(2px, -2px)" : "none" }} />
+        <Menu className="h-4 w-4" />
       </button>
 
       {/* Mobile overlay */}
       {mobileOpen && (
         <div
-          className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm lg:hidden"
+          className="fixed inset-0 z-40 bg-black/40 backdrop-blur-[1px] lg:hidden"
           onClick={() => setMobileOpen(false)}
         />
       )}
 
-      {/* Mobile sidebar */}
-      <div
+      {/* Mobile drawer */}
+      <aside
         className={cn(
-          "fixed left-0 top-0 z-40 h-full w-64 bg-background border-r border-border flex flex-col transition-transform duration-300 lg:hidden",
+          "fixed left-0 top-0 z-50 h-screen w-[250px] border-r border-zinc-200 bg-white transition-transform duration-200 lg:hidden dark:border-zinc-800 dark:bg-zinc-950",
           mobileOpen ? "translate-x-0" : "-translate-x-full"
         )}
       >
-        {/* Logo */}
-        <div className="flex h-14 items-center gap-3 px-5 border-b border-border">
-          <div className="h-10 w-10 flex items-center justify-center flex-shrink-0 bg-transparent overflow-hidden">
-            <Image src="/images/xr-logo.png" alt="XR Logo" width={48} height={48} className="object-contain dark:invert" />
-          </div>
-          <span className="text-base font-bold tracking-tight">Pipeline XR</span>
-        </div>
+        {renderContent(() => setMobileOpen(false))}
+      </aside>
 
-        {renderNavLinks(() => setMobileOpen(false))}
-
-        {/* Sign out */}
-        <div className="p-3 border-t border-border">
-          <button
-            onClick={handleSignOut}
-            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-muted-foreground hover:text-red-500 hover:bg-red-500/10 transition-all"
-          >
-            <LogOut className="h-4 w-4" />
-            Sign Out
-          </button>
-        </div>
-      </div>
-
-      {/* Desktop sidebar — hover to expand */}
-      <div
-        onMouseEnter={() => setExpanded(true)}
-        onMouseLeave={() => setExpanded(false)}
-        className={cn(
-          "hidden lg:flex fixed left-0 top-0 h-screen flex-col bg-background border-r border-border transition-all duration-300 ease-in-out overflow-hidden z-30",
-          expanded ? "w-[230px]" : "w-[68px]"
-        )}
-      >
-        {/* Logo */}
-        <div className="flex h-14 items-center border-b border-border px-[18px] flex-shrink-0">
-          <div className="h-10 w-10 flex items-center justify-center flex-shrink-0 bg-transparent overflow-hidden">
-            <Image src="/images/xr-logo.png" alt="XR Logo" width={48} height={48} className="object-contain dark:invert" />
-          </div>
-          {expanded && (
-            <span className="ml-3 text-base font-bold tracking-tight whitespace-nowrap">Pipeline XR</span>
-          )}
-        </div>
-
-        {/* Nav */}
-        <nav className="flex-1 px-2.5 py-4 space-y-0.5">
-          {navigation.map((item) => {
-            const active = isActive(pathname, item.href, item.exact);
-            return (
-              <Link
-                key={item.name}
-                href={item.href}
-                title={!expanded ? item.name : undefined}
-                className={cn(
-                  "group flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-150",
-                  active
-                    ? "bg-primary text-primary-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground hover:bg-muted/70"
-                )}
-              >
-                <item.icon className={cn("h-4 w-4 flex-shrink-0", active ? "text-primary-foreground" : "")} />
-                {expanded && <span className="whitespace-nowrap">{item.name}</span>}
-                {expanded && active && <ChevronRight className="ml-auto h-3.5 w-3.5 opacity-60" />}
-              </Link>
-            );
-          })}
-        </nav>
-
-        {/* Sign out at bottom */}
-        <div className="p-2.5 border-t border-border flex-shrink-0">
-          <button
-            onClick={handleSignOut}
-            title={!expanded ? "Sign Out" : undefined}
-            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-muted-foreground hover:text-red-500 hover:bg-red-500/10 transition-all"
-          >
-            <LogOut className="h-4 w-4 flex-shrink-0" />
-            {expanded && <span className="whitespace-nowrap">Sign Out</span>}
-          </button>
-        </div>
-      </div>
+      {/* Desktop persistent sidebar */}
+      <aside className="fixed left-0 top-0 z-30 hidden h-screen w-[236px] border-r border-zinc-200 bg-white lg:block dark:border-zinc-800 dark:bg-zinc-950">
+        {renderContent()}
+      </aside>
     </>
   );
 }

@@ -1,16 +1,40 @@
 import crypto from "crypto";
 import JSZip from "jszip";
+import {
+  buildAutoRoutingConfig,
+  detectProjectRuntime,
+} from "./runtime-detector.ts";
 
-const IGNORED_PREFIXES = [".git/", "node_modules/", ".next/", ".vercel/", ".turbo/", ".cache/"];
+const IGNORED_PREFIXES = [
+  ".git/",
+  "node_modules/",
+  ".next/",
+  ".vercel/",
+  ".turbo/",
+  ".cache/",
+  "__pycache__/",
+  ".venv/",
+  "venv/",
+  ".pytest_cache/",
+  ".mypy_cache/",
+  ".ruff_cache/",
+  "target/",
+];
 
 function isIgnoredArchivePath(cleanPath: string): boolean {
   if (!cleanPath) return true;
   if (IGNORED_PREFIXES.some((prefix) => cleanPath.startsWith(prefix))) return true;
+  const lower = cleanPath.toLowerCase();
+  if (lower.endsWith(".pyc") || lower.endsWith(".pyo")) return true;
   return (
     cleanPath.includes("/node_modules/") ||
     cleanPath.includes("/.git/") ||
     cleanPath.includes("/.next/") ||
-    cleanPath.includes("/.vercel/")
+    cleanPath.includes("/.vercel/") ||
+    cleanPath.includes("/__pycache__/") ||
+    cleanPath.includes("/.venv/") ||
+    cleanPath.includes("/venv/") ||
+    cleanPath.includes("/target/")
   );
 }
 
@@ -273,25 +297,45 @@ export async function deployFileMapToVercel(params: {
     await onProgress(`📦 Packaged ${fileEntries.length} project files. Uploading to Pipeline XR build cluster...`);
   }
 
-  let detectedFramework: string | null = null;
+  const filePaths = fileEntries.map((f) => f.path);
+  const findText = (target: string) => {
+    const hit = fileEntries.find((f) => f.path.toLowerCase() === target.toLowerCase());
+    return hit ? hit.content.toString("utf8") : null;
+  };
+
+  const detectedRuntime = detectProjectRuntime({
+    filePaths,
+    packageJsonRaw: findText("package.json"),
+    requirementsTxtRaw: findText("requirements.txt"),
+    pyprojectTomlRaw: findText("pyproject.toml"),
+    pipfileRaw: findText("Pipfile"),
+    goModRaw: findText("go.mod"),
+    gemfileRaw: findText("Gemfile"),
+    cargoTomlRaw: findText("Cargo.toml"),
+  });
+  const detectedFramework = detectedRuntime.frameworkPreset;
+
+  const hasVercelConfig = fileEntries.some((f) => f.path.toLowerCase() === "vercel.json");
+  const autoRoutingJson = buildAutoRoutingConfig(detectedRuntime, hasVercelConfig);
+  const effectiveEntries = autoRoutingJson
+    ? [...fileEntries, { path: "vercel.json", content: Buffer.from(autoRoutingJson, "utf8") }]
+    : fileEntries;
+
   const uploadedFiles: UploadedVercelFile[] = [];
   const BATCH_SIZE = 10;
-  for (let i = 0; i < fileEntries.length; i += BATCH_SIZE) {
-    const batch = fileEntries.slice(i, i + BATCH_SIZE);
+  for (let i = 0; i < effectiveEntries.length; i += BATCH_SIZE) {
+    const batch = effectiveEntries.slice(i, i + BATCH_SIZE);
     const results = await Promise.all(
-      batch.map(async ({ path, content }) => {
-        if (path === "package.json") {
-          detectedFramework = detectFrameworkFromPackageJson(content.toString("utf8"));
-        }
-        return uploadSingleFileToVercel(vercelToken, path, content, teamId);
-      })
+      batch.map(async ({ path, content }) => uploadSingleFileToVercel(vercelToken, path, content, teamId))
     );
     uploadedFiles.push(...results);
   }
 
   await ensureVercelProject(vercelToken, projectSlug, teamId, detectedFramework);
-  if (onProgress && detectedFramework) {
-    await onProgress(`🔍 Detected framework: ${detectedFramework} (configuring Pipeline XR runtime)...`);
+  if (onProgress) {
+    await onProgress(
+      `🔍 Detected stack: ${detectedRuntime.displayName}${detectedRuntime.entrypoint ? ` (${detectedRuntime.entrypoint})` : ""} — configuring Pipeline XR runtime...`
+    );
   }
 
   const teamQ = teamId ? `&teamId=${teamId}` : "";

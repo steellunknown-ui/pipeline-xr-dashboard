@@ -8,10 +8,9 @@ import {
   Minus,
   X,
 } from "lucide-react";
+import { MultiLanguageShowcase } from "./MultiLanguageShowcase";
 
 const EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
-
-const STACKS = ["Next.js", "Vite + React", "Astro", "SvelteKit", "Nuxt", "Static HTML / CSS / JS"];
 
 const COMPARISON_ROWS = [
   {
@@ -21,8 +20,14 @@ const COMPARISON_ROWS = [
     otherType: "partial" as const,
   },
   {
+    feature: "Multi-language auto-detection",
+    pxr: "JS/TS, Python, Go, Ruby, Rust & Static",
+    others: "Often manual config per runtime",
+    otherType: "partial" as const,
+  },
+  {
     feature: "Drag & Drop full-stack folders",
-    pxr: "Yes — skips node_modules & detects stack",
+    pxr: "Skips node_modules, .venv, target & caches",
     others: "Mostly static HTML/CSS/JS only",
     otherType: "partial" as const,
   },
@@ -122,7 +127,7 @@ export const DeployModes = () => {
             </p>
             <ul className="mt-5 space-y-2.5 text-sm text-zinc-700 dark:text-zinc-300">
               {[
-                "Skips node_modules, .git & build caches automatically",
+                "Skips node_modules, .venv, target & build caches automatically",
                 "Pre-deploy security advisory check with 1-click upgrade",
                 "Full AI Auto-Fix inside archive + Download Patched .ZIP",
               ].map((item) => (
@@ -135,19 +140,7 @@ export const DeployModes = () => {
           </motion.div>
         </div>
 
-        <div className="mt-8 flex flex-wrap items-center justify-center gap-2">
-          <span className="mr-1 text-xs font-medium text-zinc-500 dark:text-zinc-400">
-            Auto-detected stacks:
-          </span>
-          {STACKS.map((stack) => (
-            <span
-              key={stack}
-              className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-zinc-800 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300"
-            >
-              {stack}
-            </span>
-          ))}
-        </div>
+        <MultiLanguageShowcase />
       </div>
     </section>
   );

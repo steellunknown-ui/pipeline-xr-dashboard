@@ -72,6 +72,36 @@ const JARGON_DICTIONARY: Array<{ pattern: RegExp; term: string; meaning: string 
     meaning:
       "A secret key or configuration URL stored outside your code (for security). Your app needs it saved in Pipeline XR Environment Variables before building.",
   },
+  {
+    pattern: /ModuleNotFoundError|No module named|ImportError/i,
+    term: "Python Missing Package (ModuleNotFoundError)",
+    meaning:
+      "Your Python code imported a library that isn't listed in requirements.txt or pyproject.toml. Adding the package name and redeploying fixes it.",
+  },
+  {
+    pattern: /IndentationError|Traceback \(most recent call last\)/i,
+    term: "Python Traceback / Indentation Error",
+    meaning:
+      "Python encountered a formatting or runtime error while loading your app. Check the last lines of the traceback for the exact filename and line number.",
+  },
+  {
+    pattern: /go\.mod|undefined:\s+\w+|cannot find package/i,
+    term: "Go Build / Module Error",
+    meaning:
+      "The Go compiler found a missing dependency in go.mod or a referenced symbol/import that does not exist.",
+  },
+  {
+    pattern: /LoadError|Bundler::GemNotFound/i,
+    term: "Ruby Missing Gem",
+    meaning:
+      "A Ruby library required by your app is missing from your Gemfile.",
+  },
+  {
+    pattern: /error\[E\d{4}\]|cargo|rustc/i,
+    term: "Rust Compiler Error",
+    meaning:
+      "The Rust compiler blocked the build due to a type, borrow-checker, or missing crate issue in Cargo.toml.",
+  },
 ];
 
 export function extractBeginnerGlossary(logsText: string): BeginnerGlossaryItem[] {
@@ -90,7 +120,7 @@ export function extractKeyErrorLines(logs: string[], fallbackError?: string | nu
     .filter(Boolean);
 
   const errorPattern =
-    /(SecurityFatalError|ETARGET|ERESOLVE|error:|failed to compile|turbopack build failed|type error|TS\d{4}|defined multiple times|syntaxerror|cannot find module|module_not_found|command .* exited with|deployment failed|notarget|missing environment variable)/i;
+    /(SecurityFatalError|ETARGET|ERESOLVE|error:|failed to compile|turbopack build failed|type error|TS\d{4}|defined multiple times|syntaxerror|cannot find module|module_not_found|ModuleNotFoundError|No module named|ImportError|IndentationError|Traceback|Bundler::GemNotFound|LoadError|error\[E\d{4}\]|cannot find package|command .* exited with|deployment failed|notarget|missing environment variable)/i;
 
   const hits: string[] = [];
   for (let i = 0; i < clean.length; i++) {
@@ -215,6 +245,55 @@ export function buildDeterministicExplanation(params: {
         "Open the logs page and click 'Fix with AI Agent' so Pipeline XR can verify real published versions from npm and refresh the install cache.",
         "Review the updated package.json diff and test again in the isolated sandbox.",
         "After the sandbox build passes, save/push the updated manifest and click Redeploy.",
+      ],
+      glossary,
+      sourceLabel,
+      aiGenerated: false,
+    };
+  }
+
+  if (/ModuleNotFoundError|No module named/i.test(fullText)) {
+    const modMatch = fullText.match(/No module named ['"]?([\w.-]+)['"]?/i);
+    const modName = modMatch ? modMatch[1] : "a required package";
+    return {
+      status: "failed",
+      headline: `Missing Python package: ${modName}`,
+      category: "Python Dependency Error",
+      severity: "high",
+      plainSummary: `Your Python app tried to import "${modName}", but it wasn't installed because it is missing from requirements.txt or pyproject.toml.`,
+      whatWentWrong: [
+        `Pipeline XR uploaded your ${sourceLabel} Python project and installed dependencies.`,
+        `When loading your entrypoint, Python raised ModuleNotFoundError for "${modName}".`,
+        `The deployment stopped before starting your HTTP handler.`,
+      ],
+      keyErrorLines,
+      howToFixSteps: [
+        `Add "${modName}" to your requirements.txt (or pyproject.toml) file.`,
+        "Click 'Fix with AI Agent' to let Pipeline XR add the missing package, test in the isolated cloud sandbox, and prepare a redeploy.",
+        "Once the verification build passes, save/push the update and click Redeploy.",
+      ],
+      glossary,
+      sourceLabel,
+      aiGenerated: false,
+    };
+  }
+
+  if (/go\.mod|cannot find package|error\[E\d{4}\]|Bundler::GemNotFound/i.test(fullText)) {
+    return {
+      status: "failed",
+      headline: "Backend language dependency or compile error",
+      category: "Runtime Build Error",
+      severity: "high",
+      plainSummary: `Your backend project stopped during dependency installation or compilation. Check the exact compiler lines below for the missing package, module, or syntax error.`,
+      whatWentWrong: [
+        `Pipeline XR detected your backend runtime from your ${sourceLabel} manifest file.`,
+        `The compiler or package manager reported a missing dependency or compile-time error.`,
+        `The build exited safely before replacing any live deployment.`,
+      ],
+      keyErrorLines,
+      howToFixSteps: [
+        "Copy the exact error lines below or click 'Fix with AI Agent' to generate a targeted patch.",
+        "Verify the patch in the isolated cloud sandbox before pushing or updating your archive.",
       ],
       glossary,
       sourceLabel,

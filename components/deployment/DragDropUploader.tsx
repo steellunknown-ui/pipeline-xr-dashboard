@@ -209,6 +209,13 @@ export function DragDropUploader({ onDeployed }: { onDeployed?: () => void }) {
       let skippedCount = 0;
       let pkgRaw: string | null = null;
       let pkgPath: string | null = null;
+      let requirementsTxtRaw: string | null = null;
+      let pyprojectTomlRaw: string | null = null;
+      let pipfileRaw: string | null = null;
+      let goModRaw: string | null = null;
+      let gemfileRaw: string | null = null;
+      let cargoTomlRaw: string | null = null;
+      const includedPaths: string[] = [];
 
       const entries = Object.entries(sourceZip.files).filter(([, obj]) => !obj.dir);
       const total = Math.max(entries.length, 1);
@@ -222,9 +229,23 @@ export function DragDropUploader({ onDeployed }: { onDeployed?: () => void }) {
         const buf = await obj.async("uint8array");
         cleanZip.file(rawPath, buf);
         includedCount += 1;
-        if (rawPath.split("/").pop() === "package.json" && !pkgRaw) {
+        includedPaths.push(rawPath);
+        const fileName = rawPath.split("/").pop()?.toLowerCase() || "";
+        if (fileName === "package.json" && !pkgRaw) {
           pkgRaw = new TextDecoder().decode(buf);
           pkgPath = rawPath;
+        } else if (fileName === "requirements.txt" && !requirementsTxtRaw) {
+          requirementsTxtRaw = new TextDecoder().decode(buf);
+        } else if (fileName === "pyproject.toml" && !pyprojectTomlRaw) {
+          pyprojectTomlRaw = new TextDecoder().decode(buf);
+        } else if (fileName === "pipfile" && !pipfileRaw) {
+          pipfileRaw = new TextDecoder().decode(buf);
+        } else if (fileName === "go.mod" && !goModRaw) {
+          goModRaw = new TextDecoder().decode(buf);
+        } else if (fileName === "gemfile" && !gemfileRaw) {
+          gemfileRaw = new TextDecoder().decode(buf);
+        } else if (fileName === "cargo.toml" && !cargoTomlRaw) {
+          cargoTomlRaw = new TextDecoder().decode(buf);
         }
         if (i % 10 === 0) {
           setScanProgress(20 + Math.round((i / total) * 55));
@@ -251,7 +272,15 @@ export function DragDropUploader({ onDeployed }: { onDeployed?: () => void }) {
         defaultName: baseName,
         includedCount,
         skippedCount,
-        stackLabel: detectFriendlyStack(pkgRaw),
+        stackLabel: detectFriendlyStack(pkgRaw, {
+          filePaths: includedPaths,
+          requirementsTxtRaw,
+          pyprojectTomlRaw,
+          pipfileRaw,
+          goModRaw,
+          gemfileRaw,
+          cargoTomlRaw,
+        }),
         packedBytes: cleanBlob.size,
         pkgPath,
       });
@@ -278,6 +307,13 @@ export function DragDropUploader({ onDeployed }: { onDeployed?: () => void }) {
       let skippedCount = initialSkipped;
       let pkgRaw: string | null = null;
       let pkgPath: string | null = null;
+      let requirementsTxtRaw: string | null = null;
+      let pyprojectTomlRaw: string | null = null;
+      let pipfileRaw: string | null = null;
+      let goModRaw: string | null = null;
+      let gemfileRaw: string | null = null;
+      let cargoTomlRaw: string | null = null;
+      const includedPaths: string[] = [];
 
       // Strip shared folder root if every file starts with "<rootFolderName>/"
       const stripPrefix =
@@ -298,9 +334,23 @@ export function DragDropUploader({ onDeployed }: { onDeployed?: () => void }) {
         const buf = await file.arrayBuffer();
         zip.file(cleanPath, buf);
         includedCount += 1;
-        if (cleanPath === "package.json" && !pkgRaw) {
+        includedPaths.push(cleanPath);
+        const lowerName = cleanPath.toLowerCase();
+        if (lowerName === "package.json" && !pkgRaw) {
           pkgRaw = new TextDecoder().decode(buf);
           pkgPath = cleanPath;
+        } else if (lowerName === "requirements.txt" && !requirementsTxtRaw) {
+          requirementsTxtRaw = new TextDecoder().decode(buf);
+        } else if (lowerName === "pyproject.toml" && !pyprojectTomlRaw) {
+          pyprojectTomlRaw = new TextDecoder().decode(buf);
+        } else if (lowerName === "pipfile" && !pipfileRaw) {
+          pipfileRaw = new TextDecoder().decode(buf);
+        } else if (lowerName === "go.mod" && !goModRaw) {
+          goModRaw = new TextDecoder().decode(buf);
+        } else if (lowerName === "gemfile" && !gemfileRaw) {
+          gemfileRaw = new TextDecoder().decode(buf);
+        } else if (lowerName === "cargo.toml" && !cargoTomlRaw) {
+          cargoTomlRaw = new TextDecoder().decode(buf);
         }
         if (i % 8 === 0) {
           setScanProgress(20 + Math.round((i / total) * 55));
@@ -327,7 +377,15 @@ export function DragDropUploader({ onDeployed }: { onDeployed?: () => void }) {
         defaultName: cleanName,
         includedCount,
         skippedCount,
-        stackLabel: detectFriendlyStack(pkgRaw),
+        stackLabel: detectFriendlyStack(pkgRaw, {
+          filePaths: includedPaths,
+          requirementsTxtRaw,
+          pyprojectTomlRaw,
+          pipfileRaw,
+          goModRaw,
+          gemfileRaw,
+          cargoTomlRaw,
+        }),
         packedBytes: zipBlob.size,
         pkgPath,
       });

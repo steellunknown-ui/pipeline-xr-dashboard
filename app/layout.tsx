@@ -14,8 +14,16 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Pipeline XR",
-  description: "Deploy with confidence",
+  title: "Pipeline XR — Deploy, Analyze, Recover",
+  description:
+    "Autonomous multi-language deployment platform with live logs, encrypted secrets, AI Auto-Fix diffs, and safe rollbacks.",
+  icons: {
+    icon: [
+      { url: "/icon.svg", type: "image/svg+xml" },
+      { url: "/icon.png", sizes: "512x512", type: "image/png" },
+    ],
+    apple: [{ url: "/apple-icon.png", sizes: "180x180", type: "image/png" }],
+  },
 };
 
 export default function RootLayout({
