@@ -244,7 +244,7 @@ export function AISettingsSection() {
   }
 
   return (
-    <div className="rounded-xl border border-border bg-card p-6 shadow-sm space-y-5">
+    <div id="ai-engine" className="scroll-mt-20 rounded-2xl border border-zinc-200 bg-white p-6 shadow-xs dark:border-zinc-800 dark:bg-zinc-900 space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex items-center gap-2">

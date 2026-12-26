@@ -415,7 +415,7 @@ export default function ProjectSettingsPage() {
       </Card>
 
       {/* Auto-Deploy */}
-      <Card>
+      <Card id="webhooks" className="scroll-mt-20">
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <Webhook className="h-5 w-5" />
@@ -632,7 +632,9 @@ export default function ProjectSettingsPage() {
 
 
       {/* Custom Domains */}
-      <CustomDomainsSection projectId={projectId} />
+      <div id="custom-domains" className="scroll-mt-20">
+        <CustomDomainsSection projectId={projectId} />
+      </div>
 
       {/* Maintenance Zone */}
       <Card>
@@ -677,7 +679,7 @@ export default function ProjectSettingsPage() {
       </Card>
 
       {/* Danger Zone */}
-      <Card className="border-destructive">
+      <Card id="danger-zone" className="scroll-mt-20 border-destructive">
         <CardHeader>
           <CardTitle className="text-destructive">Danger Zone</CardTitle>
           <CardDescription>Irreversible and destructive actions</CardDescription>

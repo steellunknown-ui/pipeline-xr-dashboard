@@ -57,7 +57,7 @@ function DashboardShell({
       <Sidebar githubUsername={github.username} />
 
       {/* Main content */}
-      <div className="flex min-w-0 flex-1 flex-col lg:ml-[236px]">
+      <div className="flex min-w-0 flex-1 flex-col lg:ml-[68px]">
         <Topbar user={user} githubUsername={github.username} />
         <main className="flex-1 overflow-y-auto">
           <div className="mx-auto max-w-[1320px] px-4 py-6 sm:px-6">

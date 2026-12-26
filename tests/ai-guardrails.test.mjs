@@ -63,6 +63,10 @@ test("evaluateUserMessage blocks off-topic chatter while allowing platform, codi
   }
 
   const allowed = [
+    "Hi",
+    "Hello, how are you?",
+    "Good afternoon!",
+    "Thanks for the help!",
     "How do I add .env keys to my Pipeline XR project?",
     "Write a React component for a weather dashboard",
     "Fix this TypeScript error in my movie booking API",

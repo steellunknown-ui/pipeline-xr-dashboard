@@ -1,95 +1,146 @@
-<div align="center">
-  <h1>🚀 Pipeline XR</h1>
-  <p><strong>The Intelligent, Autonomous, AI-Powered Deployment Platform</strong></p>
-  <p>🌍 <strong>Live Demo:</strong> <a href="https://pipeline-xr-dashboard.vercel.app">https://pipeline-xr-dashboard.vercel.app</a></p>
-  <br/>
-  <p>Pipeline XR is a next-generation CI/CD dashboard built to seamlessly integrate with GitHub and Vercel. What makes Pipeline XR special is its <strong>Autonomous AI Fixer Engine</strong>—when a deployment fails, the platform automatically analyzes the build logs, generates a code fix, pushes the fix to your GitHub repository, and automatically triggers a re-deployment without human intervention.</p>
-</div>
+# Pipeline XR
+
+**Deploy, Analyze, Recover** — an autonomous, multi-language deployment platform that ships GitHub repositories or dragged project folders with zero external hosting tokens, streams real-time build logs, explains failures in plain English, and verifies AI-generated fixes in an isolated sandbox before touching your production code.
+
+![Next.js](https://img.shields.io/badge/Next.js-16.0.7-000000?style=flat-square&logo=nextdotjs)
+![React](https://img.shields.io/badge/React-19.2.0-149ECA?style=flat-square&logo=react)
+![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=flat-square&logo=typescript)
+![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4-06B6D4?style=flat-square&logo=tailwindcss)
+![Tests](https://img.shields.io/badge/Tests-47%2F47_Passing-10B981?style=flat-square)
+![Routes](https://img.shields.io/badge/App_Routes-58-18181B?style=flat-square)
 
 ---
 
-## ✨ Features & End-to-End User Flow
+## Why Pipeline XR?
 
-Pipeline XR provides a beautiful, frictionless experience from the moment a user logs in to the moment their code is live in production.
+Modern hosting makes happy-path deployments easy, but **broken builds still dump raw compiler errors on developers**. Pipeline XR closes the entire recovery loop inside one workspace:
 
-### 1. 🔐 Secure Authentication & Onboarding
-- **OAuth Integration:** Users can instantly sign in using their **GitHub** or **Google** accounts, securely powered by Supabase Auth.
-- **Interactive Onboarding:** A sleek, glassmorphic onboarding carousel introduces the platform's capabilities before landing users in their unified dashboard.
-
-### 2. 🐙 One-Click GitHub Integration
-- **Repository Fetching:** Connect your GitHub account and instantly browse, search, and import your repositories directly into Pipeline XR.
-- **Branch Selection:** Select specific branches for targeted deployments or staging environments.
-
-### 3. 🛡️ Pre-Flight Checks & Environment Management
-- **Smart Pre-flight:** Before deploying, the platform automatically prompts the user with a sleek modal to confirm if the project requires Environment Variables.
-- **Inline Secret Management:** Add `Key/Value` pairs directly from the dashboard. Pipeline XR securely encrypts and stores them in Supabase, ready to inject into the Vercel build environment.
-
-### 4. 🧠 The AI Fixer Engine (The Crown Jewel)
-If a deployment fails, Pipeline XR doesn't just give you an error log. It acts as your autonomous Senior DevOps Engineer:
-1. **Log Ingestion:** Automatically captures and analyzes the failing Vercel build logs.
-2. **Multi-Model AI Diagnosis:** Routes the error trace through **OpenRouter** (utilizing top-tier LLMs) to identify the exact root cause of the build failure.
-3. **Automated Code Patching:** The AI generates a perfect code fix for the broken file.
-4. **Auto-Commit to GitHub:** The platform programmatically commits the fix directly to your GitHub repository branch via the GitHub API.
-5. **Self-Healing Redeployment:** Instantly triggers a fresh Vercel build with the newly patched code. 
-6. **Live UI Status:** The entire autonomous process is displayed to the user via beautiful, real-time sliding Toast notifications (e.g., *"🤖 AI analyzing logs..."*, *"✏️ Patching code..."*, *"🚀 Redeploying..."*).
+1. **Zero Hosting Tokens Required** — Sign in with GitHub (or Google/Email, with a compulsory one-time GitHub link) and deploy immediately without managing external hosting accounts or API tokens.
+2. **Two Deployment Modes** — Automated **GitHub CI/CD webhooks** or **Smart Drag & Drop** folders/archives that strip `node_modules`, `.venv`, `target/`, `__pycache__`, and build caches in the browser before upload.
+3. **Closed-Loop AI Auto-Fix** — When a build fails, AI reads the real logs, shows a **Before / After diff**, runs an **isolated sandbox build verification**, and pushes to GitHub (or patches your saved `.ZIP`) **only after you approve**.
+4. **Security-First by Default** — Encrypted secrets (`AES-256-GCM`), Email OTP edit lock, Row-Level Security, live npm CVE upgrade detection, rate limiting, and hardened prompt-injection/secret-redaction AI guardrails.
 
 ---
 
-## 🏗️ Architecture & Tech Stack
+## Architecture
 
-Pipeline XR is built with a highly scalable, modern architecture designed for performance and beautiful aesthetics.
-
-- **Frontend:** Next.js 14 (App Router), React, TypeScript
-- **Styling:** Tailwind CSS, Framer Motion (for micro-animations), Shadcn UI
-- **Backend/Database:** Supabase (PostgreSQL, Row Level Security, Auth)
-- **Deployment Infrastructure:** Vercel API (Programmatic Deployments)
-- **AI Infrastructure:** OpenRouter API (Accessing state-of-the-art LLMs)
-- **Version Control:** GitHub REST API
-
----
-
-## 👨‍💻 For Developers & Recruiters
-
-If you are looking at this repository, this project demonstrates a deep understanding of:
-- **Complex System Orchestration:** Tying together third-party APIs (Vercel, GitHub, Supabase, OpenRouter) into a unified, seamless user experience.
-- **Autonomous AI Agents:** Moving beyond simple "chatbots" to create AI that actively reads files, writes code, and executes git commands on behalf of the user.
-- **Modern UI/UX Design:** Implementing glassmorphism, dynamic gradients, and real-time state feedback to create a premium, "wow-factor" interface.
-- **Production Readiness:** Strict TypeScript adherence, clean architecture, and robust error handling.
-
----
-
-## ⚙️ Vercel Webhook Configuration (Required)
-
-To enable real-time deployment status updates and logs in Pipeline XR, you **MUST** configure a webhook in your Vercel account that points to this application.
-
-1. Go to your Vercel Team Dashboard -> **Settings** -> **Webhooks**.
-2. Click **Add Webhook**.
-3. Under **Endpoint URL**, enter the EXACT production URL where your Pipeline XR dashboard is hosted, followed by `/api/webhooks/deployment`. 
-   - Example: `https://your-pipeline-xr-domain.vercel.app/api/webhooks/deployment`
-4. Under **Events**, select the following:
-   - `deployment.created`
-   - `deployment.succeeded`
-   - `deployment.error`
-   - `deployment.canceled`
-5. Click **Create Webhook**.
-6. **CRITICAL SECURITY STEP:** Vercel will generate a `secret` for this webhook. You **must** copy this secret and add it to your Vercel Environment Variables for the Pipeline XR project as `PIPELINE_WEBHOOK_SECRET`. The platform uses HMAC SHA1 signature verification to protect your database from unauthorized webhook payloads.
-
----
-
-## 🚀 Getting Started
-
-To run Pipeline XR locally:
-
-```bash
-# 1. Clone the repository
-git clone https://github.com/steellunknown-ui/pipeline-xr-dashboard.git
-
-# 2. Install dependencies
-npm install
-
-# 3. Configure Environment Variables
-# Copy the .env.example to .env.local and add your Supabase, Vercel, GitHub, and OpenRouter keys.
-
-# 4. Run the development server
-npm run dev
+```mermaid
+flowchart TD
+  U["Developer Browser\n(Next.js 16 + React 19 + Tailwind 4)"] --> API["Next.js App Router API\n(Auth · Rate Limits · RLS)"]
+  API --> DB["PostgreSQL + Auth\n(Row-Level Security · Encrypted Secrets)"]
+  API --> DET["Multi-Language Runtime Detector\n(JS/TS · Python · Go · Ruby · Rust · Static)"]
+  DET --> BUILD["Remote Build Cluster\n(Live SSE Log Stream · 5-Stage Timeline)"]
+  BUILD -->|Success| LIVE["Live HTTPS URL\n+ Custom Domains + Safe Rollbacks"]
+  BUILD -->|Failed| AI["AI Recovery Engine\n(Built-in or BYOK: OpenAI / Anthropic / Gemini / Groq / OpenRouter)"]
+  AI --> SBX["Ephemeral Verification Sandbox\n(Remote Preview / Local D:\\pxr-sandbox)"]
+  SBX -->|"finally: Auto-Purge"| CLN["Zero Stale Builds\n& Zero Temp Secret Retention"]
+  SBX -->|Pass + User Approval| LIVE
 ```
+
+See [ARCHITECTURE.md](./ARCHITECTURE.md) for the complete technical deep-dive and [SECURITY.md](./SECURITY.md) for the threat model and controls.
+
+---
+
+## Key Features
+
+| Capability | Description |
+| :--- | :--- |
+| **Multi-Language Auto-Detection** | Detects **18+ frameworks & runtimes** from `package.json`, `requirements.txt`, `pyproject.toml`, `Pipfile`, `go.mod`, `Gemfile`, and `Cargo.toml` (Next.js, Vite+React/Vue, SvelteKit, Nuxt, Astro, Remix, Express, Hono, FastAPI, Flask, Django, Go, Ruby, Rust, Static HTML/CSS/JS). |
+| **Smart Drag & Drop / `.ZIP`** | Packages folders client-side while filtering `node_modules`, `.git`, `.next`, `.venv`, `venv`, `__pycache__`, `*.pyc`, and Rust `target/`. Supports full **AI Auto-Fix on uploaded `.ZIP` archives** with downloadable patched `.ZIP`. |
+| **Closed-Loop AI Auto-Fix** | Reads real failure logs, requests explicit permission before inspecting code, renders Before/After diffs, verifies fixes inside an isolated sandbox, and never force-pushes `main`. |
+| **Live Security CVE Upgrades** | Proactive pre-deploy vulnerability scans plus reactive `SecurityFatalError` resolution using live npm bulk advisories, companion package verification, and `package-lock.json` sync. |
+| **Bring Your Own AI Key (BYOK)** | Connect OpenAI, Anthropic Claude, Google Gemini, Groq, or OpenRouter with live connection testing (`ms` latency) and `AES-256-GCM` encrypted server-side storage. |
+| **Beginner A-to-Z Explainer** | Converts cryptic JS/TS, Python (`ModuleNotFoundError`, `IndentationError`), Go, Ruby, and Rust compiler logs into plain-English summaries, exact error lines, and a jargon glossary. |
+| **5-Stage Timeline & Live Logs** | Real-time SSE log streaming across **Queued → Fetch/Unpack → Install → Build → Live/Failed**, with copy-all and copy-errors-only helpers. |
+| **Safe Non-Destructive Rollbacks** | Restore from failed builds or pick **any older working version** via a side-by-side comparison modal without deleting newer deployment history. |
+| **Custom Domains** | Connect user-owned apex or subdomain URLs with RFC validation, copyable DNS records, and live verification directly inside Project Settings. |
+| **Hardened Dual AI Assistants** | Public **PipelineBot** (homepage) and authenticated **XR DevOps AI Copilot** (dashboard, with CSV/PDF/DOCX/TXT/JSON/`.env` upload analysis), custom XSS-safe Markdown renderer, copyable prompt-free command cards, strict scope guardrails, friendly greetings, and secret output redaction. |
+| **Unified Command Palette (`⌘K`)** | Search all pages, live projects, quick actions, and a **nested Project Settings picker** (General, Custom Domains, Env Vars, Webhooks, Danger Zone) with zero ambiguity against Account Settings. |
+| **Modern Workspace UI** | Collapsible zero-jitter hover sidebar, sticky topbar, light/dark parity, separate **All / Passed / Failed / Active** deployment filters with exact timestamps, real audit trail, and real-data Account Settings (working name edit, linked OAuth status, password reset, `DELETE`-confirmed account deletion). |
+
+---
+
+## Tech Stack
+
+- **Frontend:** Next.js `16.0.7` (App Router, Turbopack), React `19.2.0`, TypeScript `5`, Tailwind CSS `4`, Framer Motion `12`, Radix UI, Lucide Icons, Sonner, `cmdk`
+- **Backend & Data:** Next.js Route Handlers & Server Actions, Supabase (`@supabase/ssr`, PostgreSQL + RLS + OAuth + Manual Account Linking), Zod `4`, Octokit REST
+- **Build & Packaging:** JSZip, remote build cluster API (ephemeral preview sandboxes + custom domain API), local isolated verification fallback
+- **AI & Document Intelligence:** Multi-provider router with fallback chain, BYOK SDK support (`openai`, `@anthropic-ai/sdk`), `unpdf`, `mammoth`
+- **Email & Crypto:** Resend (Email OTP & password verification), Node `crypto` (`AES-256-GCM`, HMAC-SHA256 webhook verification, signed 10-hour session cookies)
+- **Testing:** Node.js native test runner (`node --experimental-strip-types --test`) — **47/47 unit & integration checks passing**
+
+---
+
+## Local Setup
+
+### 1. Install Dependencies
+```bash
+npm install
+```
+
+### 2. Configure Environment Variables
+Create `.env.local` in the project root (never commit this file):
+
+```env
+# Database & Auth
+NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
+SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
+
+# Encryption & Sessions
+ENCRYPTION_KEY=your-32-byte-hex-or-passphrase
+SESSION_SECRET=your-session-signing-secret
+
+# Deployment Engine
+VERCEL_TOKEN=your-build-token
+VERCEL_TEAM_ID=optional-team-id
+
+# Built-in AI Provider (users can also configure BYOK in Settings)
+GROQ_API_KEY=your-groq-key
+OPENAI_API_KEY=optional-openai-key
+GOOGLE_API_KEY=optional-gemini-key
+
+# Email OTP
+RESEND_API_KEY=your-resend-key
+
+# Optional Controls
+RATE_LIMIT_BYPASS_USER_IDS=optional-comma-separated-owner-uuids
+PXR_SANDBOX_MODE=auto            # auto | cloud
+PXR_SANDBOX_DIR=D:\pxr-sandbox   # optional local sandbox path
+PXR_KEEP_PREVIEW_DEPLOY=0        # 0 auto-deletes temp cloud sandboxes
+```
+
+### 3. Apply Database Migrations
+Run the SQL migrations inside `database/migrations/` (including `008_security_rls_hardening.sql` and `009_user_ai_config.sql`) in your Supabase SQL Editor. Enable **Manual Linking** in Supabase Authentication settings so Google/Email users can link their GitHub account without creating duplicates.
+
+### 4. Run & Verify
+```bash
+npm run dev          # Start development server at http://localhost:3000
+npx tsc --noEmit     # Strict TypeScript typecheck
+npm test             # Run all 47 automated tests
+npm run build        # Verify production build (58 routes)
+```
+
+---
+
+## Test Suite Overview
+
+| Test File | What It Verifies |
+| :--- | :--- |
+| `tests/ai-guardrails.test.mjs` | Prompt-injection defense, secret/cross-tenant blocks, internal probing blocks, off-topic refusals, friendly greetings, history hygiene, and output secret redaction |
+| `tests/ai-message.test.mjs` | Markdown block parsing, nested lists/tables, XSS-safe links, and shell prompt stripping for error-free copy/paste |
+| `tests/byok-zip.test.mjs` | BYOK config validation, upload exclusion filters, ZIP root stripping, archive patching, and UI brand-scrub checks |
+| `tests/deployment-explainer.test.mjs` | Plain-English diagnosis for `SecurityFatalError`, `ETARGET`, glossary matching, and error-line extraction |
+| `tests/rate-limit-domains.test.mjs` | Sliding-window rate limiter, `x-forwarded-for` parsing, owner UUID bypass, and strict custom-domain validation |
+| `tests/runtime-detector.test.mjs` | JS/TS, Express, Hono, Python (FastAPI/Flask/Django), Go, Ruby, Rust, Static detection, `.venv`/`target` skips, and Python error diagnosis |
+| `tests/security-upgrade.test.mjs` | Semver comparison, npm advisory matching, companion package upgrades, and lockfile cleanup |
+| `tests/session-timeout.test.mjs` | Signed 10-hour session expiry token creation, verification, and tamper rejection |
+
+---
+
+## Roadmap
+
+- Dedicated self-hosted Docker/AWS ECS build runners for arbitrary `Dockerfile` apps, long-running background workers, and WebSockets
+- Wildcard custom domain (`*.pipeline-xr.app`) for platform-hosted URLs
+- Distributed Redis-backed rate limiting (drop-in upgrade from bounded in-memory sliding windows)
+- Versioned `.ZIP` snapshot history (`v1`, `v2`, `v3`) for one-click archive rollbacks
