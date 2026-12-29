@@ -2,8 +2,20 @@
 
 import { useEffect, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
-import { Activity, Zap, AlertTriangle, CheckCircle2, ShieldCheck } from "lucide-react";
-import { pingWebsite, getPageSpeedScore } from "@/app/dashboard/actions/health";
+import {
+  Activity,
+  Zap,
+  AlertTriangle,
+  CheckCircle2,
+  ShieldCheck,
+  ShieldAlert,
+  ChevronDown,
+  ChevronUp,
+  Check,
+  X,
+} from "lucide-react";
+import { pingWebsite, getPageSpeedScore, getSecurityAudit } from "@/app/dashboard/actions/health";
+import type { SecurityAuditResult } from "@/lib/security-headers-audit";
 import { Skeleton } from "@/components/ui/skeleton";
 
 interface ProjectHealthMonitorProps {
@@ -77,6 +89,10 @@ export function ProjectHealthMonitor({ url }: ProjectHealthMonitorProps) {
   const [isLoadingScore, setIsLoadingScore] = useState(true);
   const [auditError, setAuditError] = useState<string | null>(null);
 
+  const [securityAudit, setSecurityAudit] = useState<SecurityAuditResult | null>(null);
+  const [isLoadingSecurity, setIsLoadingSecurity] = useState(true);
+  const [showSecurityDetails, setShowSecurityDetails] = useState(false);
+
   useEffect(() => {
     let isMounted = true;
 
@@ -114,16 +130,21 @@ export function ProjectHealthMonitor({ url }: ProjectHealthMonitorProps) {
   useEffect(() => {
     let isMounted = true;
 
-    async function fetchScore() {
+    async function fetchAudits() {
       setIsLoadingScore(true);
-      const result = await getPageSpeedScore(url);
+      setIsLoadingSecurity(true);
+
+      const [scoreRes, secRes] = await Promise.all([
+        getPageSpeedScore(url),
+        getSecurityAudit(url),
+      ]);
       if (!isMounted) return;
 
-      if (result.success) {
-        setPerformanceScore(result.score);
-        setSeoScore(result.seoScore ?? null);
-        setAccessibilityScore(result.accessibilityScore ?? null);
-        setAuditSource(result.source);
+      if (scoreRes.success) {
+        setPerformanceScore(scoreRes.score);
+        setSeoScore(scoreRes.seoScore ?? null);
+        setAccessibilityScore(scoreRes.accessibilityScore ?? null);
+        setAuditSource(scoreRes.source);
         setAuditError(null);
       } else {
         setPerformanceScore(null);
@@ -133,13 +154,35 @@ export function ProjectHealthMonitor({ url }: ProjectHealthMonitorProps) {
         setAuditError("Audit temporarily unavailable");
       }
       setIsLoadingScore(false);
+
+      if (secRes.success) {
+        setSecurityAudit(secRes.audit);
+      } else {
+        setSecurityAudit(null);
+      }
+      setIsLoadingSecurity(false);
     }
 
-    fetchScore();
+    fetchAudits();
     return () => {
       isMounted = false;
     };
   }, [url]);
+
+  const secTone = !securityAudit
+    ? "text-muted-foreground"
+    : securityAudit.grade === "A+" || securityAudit.grade === "A"
+    ? "text-emerald-600 dark:text-emerald-400"
+    : securityAudit.grade === "B" || securityAudit.grade === "C"
+    ? "text-amber-600 dark:text-amber-400"
+    : "text-red-500";
+  const secBarTone = !securityAudit
+    ? "bg-muted"
+    : securityAudit.grade === "A+" || securityAudit.grade === "A"
+    ? "bg-emerald-500"
+    : securityAudit.grade === "B" || securityAudit.grade === "C"
+    ? "bg-amber-500"
+    : "bg-red-500";
 
   return (
     <Card className="border-border bg-card text-card-foreground dark:border-zinc-800 dark:bg-black dark:text-white overflow-hidden">
@@ -149,7 +192,7 @@ export function ProjectHealthMonitor({ url }: ProjectHealthMonitorProps) {
           <div className="flex items-center gap-1.5 min-w-0">
             <Activity className="w-4 h-4 text-indigo-500 dark:text-indigo-400 shrink-0" />
             <h3 className="text-sm font-semibold tracking-tight truncate">
-              Health &amp; Performance
+              Health &amp; Security
             </h3>
           </div>
 
@@ -203,12 +246,79 @@ export function ProjectHealthMonitor({ url }: ProjectHealthMonitorProps) {
           )}
         </div>
 
-        {/* Compact Edge-to-Edge 3-Column Metrics */}
-        <div className="grid grid-cols-3 gap-2">
+        {/* Compact Edge-to-Edge 4-Column Metrics */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           <ScoreTile label="Perf" score={performanceScore} isLoading={isLoadingScore} />
           <ScoreTile label="Access" score={accessibilityScore} isLoading={isLoadingScore} />
           <ScoreTile label="SEO" score={seoScore} isLoading={isLoadingScore} />
+          <button
+            type="button"
+            onClick={() => securityAudit && setShowSecurityDetails((v) => !v)}
+            className="text-left rounded-lg border border-border/70 bg-muted/25 px-2.5 py-2 hover:bg-muted/50 transition-colors cursor-pointer"
+            title="Toggle security headers breakdown"
+          >
+            <div className="flex items-center justify-between gap-1 mb-1">
+              <span className="text-[11px] font-medium text-muted-foreground inline-flex items-center gap-0.5 truncate">
+                Security
+                {securityAudit &&
+                  (showSecurityDetails ? (
+                    <ChevronUp className="w-3 h-3 shrink-0" />
+                  ) : (
+                    <ChevronDown className="w-3 h-3 shrink-0" />
+                  ))}
+              </span>
+              {isLoadingSecurity ? (
+                <Skeleton className="h-4 w-6" />
+              ) : (
+                <span className={`text-sm font-bold leading-none ${secTone}`}>
+                  {securityAudit ? securityAudit.grade : "—"}
+                </span>
+              )}
+            </div>
+            <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+              {isLoadingSecurity ? (
+                <div className="h-full w-full bg-indigo-500/40 animate-pulse" />
+              ) : (
+                <div
+                  className={`h-full transition-all duration-700 ${secBarTone}`}
+                  style={{ width: `${securityAudit?.score ?? 0}%` }}
+                />
+              )}
+            </div>
+          </button>
         </div>
+
+        {/* Suspicious Payload Alert (only shown if genuinely detected) */}
+        {securityAudit && securityAudit.suspiciousSignals.length > 0 && (
+          <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-[11px] text-red-500 flex items-start gap-1.5">
+            <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+            <span>{securityAudit.suspiciousSignals.join(" · ")}</span>
+          </div>
+        )}
+
+        {/* Expandable Real Security Headers Checklist */}
+        {showSecurityDetails && securityAudit && (
+          <div className="rounded-lg border border-border/70 bg-muted/20 p-2.5 grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
+            {securityAudit.checks.map((chk) => (
+              <div
+                key={chk.key}
+                className="flex items-center justify-between gap-2 min-w-0"
+                title={chk.detail}
+              >
+                <span className="truncate text-foreground/90 font-medium">{chk.label}</span>
+                {chk.passed ? (
+                  <span className="inline-flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400 shrink-0">
+                    <Check className="w-3 h-3" /> OK
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-0.5 text-amber-600 dark:text-amber-400 shrink-0">
+                    <X className="w-3 h-3" /> Missing
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
 
         {/* Minimal Footer */}
         <div className="flex items-center justify-between pt-2 border-t border-border/60 text-[11px] text-muted-foreground">
@@ -218,10 +328,9 @@ export function ProjectHealthMonitor({ url }: ProjectHealthMonitorProps) {
               : auditError
               ? auditError
               : auditSource === "lighthouse"
-              ? "Lighthouse audit"
-              : "Live HTTP & HTML audit"}
-            {" · "}
-            {uptime.toFixed(1)}% uptime
+              ? "Lighthouse + header scan"
+              : "Live HTTP & header audit"}
+            {securityAudit ? ` · ${securityAudit.passedCount}/${securityAudit.totalCount} headers` : ""}
           </span>
           <span className="inline-flex items-center gap-1 shrink-0 ml-2">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />

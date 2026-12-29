@@ -1,5 +1,10 @@
 "use server";
 
+import {
+  evaluateSecurityHeaders,
+  type SecurityAuditResult,
+} from "../../../lib/security-headers-audit.ts";
+
 export async function pingWebsite(url: string) {
   const start = Date.now();
   try {
@@ -190,6 +195,31 @@ export async function getPageSpeedScore(url: string) {
     return {
       success: false as const,
       error: error instanceof Error ? error.message : "Live audit unavailable right now",
+    };
+  }
+}
+
+export async function getSecurityAudit(
+  url: string
+): Promise<
+  | { success: true; audit: SecurityAuditResult }
+  | { success: false; error: string }
+> {
+  try {
+    const parsed = new URL(url);
+    const res = await fetch(url, {
+      method: "GET",
+      cache: "no-store",
+      headers: { "User-Agent": "Pipeline-XR-SecurityAudit/1.0" },
+      signal: AbortSignal.timeout(8000),
+    });
+    const html = await res.text().catch(() => "");
+    const audit = evaluateSecurityHeaders(res.headers, parsed.protocol === "https:", html);
+    return { success: true, audit };
+  } catch (error: unknown) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Security audit unavailable",
     };
   }
 }
