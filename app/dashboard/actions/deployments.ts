@@ -109,9 +109,9 @@ export async function createDeployment(formData: {
       return { success: true, data: deployment };
     }
 
-    // Start simulated deployment engine
+    // Start deployment engine (awaited so Vercel serverless does not freeze before build queues)
     const projectSlug = project.name.toLowerCase().replace(/[^a-z0-9]/g, '-');
-    DeploymentEngine.startDeployment(deployment.id, projectSlug);
+    await DeploymentEngine.startDeployment(deployment.id, projectSlug);
 
     await createActivityLog({
       event: "deployment_created",
@@ -250,7 +250,7 @@ export async function triggerVercelDeploy(formData: {
     // ─── Trigger Real Pipeline XR Build ────────────────────────────────
     const projectSlug = project.name.toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
     const { DeploymentEngine } = await import('@/lib/deployment-engine');
-    DeploymentEngine.startDeployment(deployment.id, projectSlug).catch(console.error);
+    await DeploymentEngine.startDeployment(deployment.id, projectSlug);
 
     await createActivityLog({
       event: "deployment_created",

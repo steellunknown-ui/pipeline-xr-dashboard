@@ -30,7 +30,11 @@ export async function GET(
   }
 
   const vercelId = deployment.vercel_deployment_id;
-  const token = process.env.PIPELINE_VERCEL_TOKEN || process.env.PIPELINE_XR_VERCEL_TOKEN;
+  const token =
+    process.env.PIPELINE_VERCEL_TOKEN ||
+    process.env.PIPELINE_XR_VERCEL_TOKEN ||
+    process.env.VERCEL_TOKEN ||
+    process.env.VERCEL_API_TOKEN;
   if (!token) {
     return new Response("Vercel API token not configured", { status: 500 });
   }
@@ -78,7 +82,7 @@ export async function GET(
         closed = true;
         try {
           controller.close();
-        } catch {}
+        } catch { }
       };
 
       if (!reader) {
@@ -101,7 +105,7 @@ export async function GET(
           );
           try {
             reader.cancel();
-          } catch {}
+          } catch { }
         }, 10 * 60 * 1000);
 
         while (true) {
@@ -140,8 +144,8 @@ export async function GET(
                 eventData.type === "state"
                   ? eventData.payload?.value
                   : eventData.type === "deployment-state"
-                  ? eventData.payload?.readyState
-                  : null;
+                    ? eventData.payload?.readyState
+                    : null;
 
               if (stateVal === "READY" || stateVal === "ERROR" || stateVal === "CANCELED") {
                 const dbStatus =

@@ -1,9 +1,11 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import crypto from "crypto";
 import { createClient } from "@supabase/supabase-js";
 import { normalizeDeploymentSource } from "@/lib/deployment-source";
 import { recordAuditEvent, AuditMessages } from "@/lib/audit-log";
 import { DeploymentEngine } from "@/lib/deployment-engine";
+
+export const maxDuration = 60;
 
 /**
  * GitHub Webhook Receiver
@@ -215,9 +217,14 @@ export async function POST(request: NextRequest) {
       level: "info",
     });
 
-    // Trigger real Vercel build engine automatically
-    DeploymentEngine.startDeployment(deployment.id).catch((err) => {
-      console.error("[Webhook] Failed to start DeploymentEngine:", err);
+    // Trigger real build engine using Next.js after() so GitHub gets an instant 200
+    // while Vercel keeps the function alive until the repo is fetched & build queued.
+    after(async () => {
+      try {
+        await DeploymentEngine.startDeployment(deployment.id);
+      } catch (err) {
+        console.error("[Webhook] Failed to start DeploymentEngine:", err);
+      }
     });
 
     // Record audit event (fire-and-forget)

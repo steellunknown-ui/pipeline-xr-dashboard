@@ -3,6 +3,8 @@ import { createClient } from "@/lib/supabase-server";
 import { recordAuditEvent, AuditMessages } from "@/lib/audit-log";
 import { DeploymentEngine } from "@/lib/deployment-engine";
 
+export const maxDuration = 60;
+
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -185,7 +187,7 @@ export async function POST(
       message: AuditMessages.rollbackTriggered(targetDeployment.id),
     });
 
-    DeploymentEngine.startDeployment(rollbackDeployment.id).catch(console.error);
+    await DeploymentEngine.startDeployment(rollbackDeployment.id);
 
     return NextResponse.json({
       success: true,

@@ -1,13 +1,14 @@
 "use server";
 
-import { getSupabaseServer } from "@/lib/supabase-server";
-
 export async function disableDeploymentProtection(vercelProjectId: string) {
   try {
-    const supabase = await getSupabaseServer();
-    const vercelToken = process.env.PIPELINE_VERCEL_TOKEN;
+    const vercelToken =
+      process.env.PIPELINE_VERCEL_TOKEN ||
+      process.env.PIPELINE_XR_VERCEL_TOKEN ||
+      process.env.VERCEL_TOKEN ||
+      process.env.VERCEL_API_TOKEN;
     if (!vercelToken) {
-      console.warn("PIPELINE_VERCEL_TOKEN not found, skipping deployment protection disablement");
+      console.warn("Vercel API token not found, skipping deployment protection disablement");
       return { success: false };
     }
     

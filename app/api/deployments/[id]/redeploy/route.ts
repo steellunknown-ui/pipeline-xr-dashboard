@@ -4,6 +4,8 @@ import { isTerminal } from "@/lib/deployment-state";
 import { type DeploymentStatus } from "@/lib/deployment-state";
 import { recordAuditEvent, AuditMessages } from "@/lib/audit-log";
 
+export const maxDuration = 60;
+
 /**
  * PRIORITY 10.7: Safe Re-Deploy API
  *
@@ -125,7 +127,7 @@ export async function POST(
         const project = Array.isArray(original.projects) ? original.projects[0] : original.projects;
         const projectSlug = project?.name?.toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "") || "project";
         const { DeploymentEngine } = await import("@/lib/deployment-engine");
-        DeploymentEngine.startDeployment(newDeployment.id, projectSlug).catch(console.error);
+        await DeploymentEngine.startDeployment(newDeployment.id, projectSlug);
 
         return NextResponse.json({
             success: true,

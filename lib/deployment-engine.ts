@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { disableDeploymentProtection } from "@/app/dashboard/actions/vercel-protection";
 import { pollForAliasWithRetries } from "@/lib/alias-resolver";
@@ -216,14 +217,22 @@ export class DeploymentEngine {
           .from("projects")
           .update({ vercel_project_id: finalVercelProjectId, project_slug: namespacedSlug })
           .eq("id", projectId);
-        disableDeploymentProtection(finalVercelProjectId).catch((e) =>
+        await disableDeploymentProtection(finalVercelProjectId).catch((e) =>
           console.error("Protection disable error:", e)
         );
       }
 
-      pollForAliasWithRetries(deploymentId, deployData.id, projectId, vercelToken).catch((e) =>
-        console.error("Alias polling error:", e)
-      );
+      try {
+        after(async () => {
+          await pollForAliasWithRetries(deploymentId, deployData.id, projectId, vercelToken).catch(
+            (e) => console.error("Alias polling error:", e)
+          );
+        });
+      } catch {
+        pollForAliasWithRetries(deploymentId, deployData.id, projectId, vercelToken).catch((e) =>
+          console.error("Alias polling error:", e)
+        );
+      }
 
       await log("📡 Streaming live build logs...");
     } catch (err: unknown) {

@@ -4,6 +4,7 @@ import { recordAuditEvent, AuditMessages } from "@/lib/audit-log";
 import { DeploymentEngine } from "@/lib/deployment-engine";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 export async function POST(
   _request: NextRequest,
@@ -83,7 +84,7 @@ export async function POST(
       });
     }
 
-    DeploymentEngine.startDeployment(deploymentId).catch(console.error);
+    await DeploymentEngine.startDeployment(deploymentId);
 
     recordAuditEvent({
       eventType: "BUILD_STARTED",
