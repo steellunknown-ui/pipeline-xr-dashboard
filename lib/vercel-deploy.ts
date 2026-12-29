@@ -49,6 +49,85 @@ export function buildNamespacedVercelSlug(userId: string, projectName: string): 
   return `pxr-${shortUser}-${base}`.slice(0, 52);
 }
 
+export function buildCleanVercelSlugCandidates(projectName: string, userId = ""): string[] {
+  const base = projectName
+    .toLowerCase()
+    .replace(/[^a-z0-9-]/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 36) || "app";
+
+  const shortSuffix = userId.replace(/[^a-z0-9]/gi, "").toLowerCase().slice(0, 4);
+  const candidates = [
+    base,
+    `pxr-${base}`,
+    `${base}-app`,
+    `${base}-xr`,
+    `${base}-web`,
+  ];
+  if (shortSuffix) {
+    candidates.push(`pxr-${base}-${shortSuffix}`);
+  }
+  // Deduplicate and enforce Vercel project name length limits
+  return Array.from(
+    new Set(candidates.map((c) => c.replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 52)))
+  ).filter((c) => c.length >= 2);
+}
+
+export async function resolveAndEnsureCleanVercelProject(params: {
+  vercelToken: string;
+  projectName: string;
+  userId: string;
+  takenSlugs?: Set<string>;
+  teamId?: string;
+  framework?: string | null;
+}): Promise<{ projectId: string | null; slug: string }> {
+  const { vercelToken, projectName, userId, takenSlugs, teamId, framework } = params;
+  const teamQ = teamId ? `?teamId=${teamId}` : "";
+  const candidates = buildCleanVercelSlugCandidates(projectName, userId);
+
+  for (const candidate of candidates) {
+    if (takenSlugs?.has(candidate)) continue;
+
+    // Check if another account/project already exists with this name in this team
+    const checkRes = await fetch(
+      `https://api.vercel.com/v9/projects/${encodeURIComponent(candidate)}${teamQ}`,
+      { headers: { Authorization: `Bearer ${vercelToken}` } }
+    );
+
+    if (checkRes.ok) {
+      // Name already exists inside our team — skip if it belongs to another Pipeline XR user
+      continue;
+    }
+
+    const createRes = await fetch(`https://api.vercel.com/v9/projects${teamQ}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${vercelToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        name: candidate,
+        ...(framework ? { framework } : {}),
+      }),
+    });
+
+    if (createRes.ok) {
+      const created = await createRes.json();
+      return { projectId: created.id || null, slug: candidate };
+    }
+
+    // Conflict (409) means name is already taken on Vercel; try next clean candidate
+    if (createRes.status === 409) continue;
+    // Any other transient/non-conflict error: stop loop and return fallback
+    break;
+  }
+
+  const fallback = buildNamespacedVercelSlug(userId, projectName);
+  const fallbackId = await ensureVercelProject(vercelToken, fallback, teamId, framework);
+  return { projectId: fallbackId, slug: fallback };
+}
+
 export function detectFrameworkFromPackageJson(pkgRaw: string): string | null {
   try {
     const pkg = JSON.parse(pkgRaw) as {

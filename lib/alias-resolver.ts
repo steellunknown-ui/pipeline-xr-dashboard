@@ -29,7 +29,13 @@ export async function fetchProductionAlias(
     if (aliases.length === 0) return null;
 
     const rawUrl = data.url;
-    const selectedAlias = aliases.find((a) => a !== rawUrl) || aliases[0];
+    // Prefer shortest clean production alias (avoiding deployment hash & team suffix URLs)
+    const nonHash = aliases.filter(
+      (a) => a !== rawUrl && !/-projects\.vercel\.app$/i.test(a)
+    );
+    const pool = nonHash.length > 0 ? nonHash : aliases.filter((a) => a !== rawUrl);
+    const selectedAlias =
+      pool.sort((a, b) => a.length - b.length)[0] || aliases[0];
     return `https://${selectedAlias}`;
   } catch (error) {
     console.error("Error fetching production alias:", error);

@@ -1,7 +1,13 @@
 import { getSupabaseServer } from "@/lib/supabase-server";
 import { createClient } from "@supabase/supabase-js";
 import { getRepoTree, getFileContent } from "@/lib/github-api";
-import { analyzeErrorWithOpenRouter, applyFixToContent } from "@/lib/ai-fix-engine";
+import {
+  analyzeErrorWithOpenRouter,
+  applyFixToContent,
+  extractErrorFileFromLogs,
+  extractLocalImportPaths,
+  type RelatedFileContext,
+} from "@/lib/ai-fix-engine";
 import { decryptSecret } from "@/lib/crypto";
 import { fixAI } from "@/lib/ai-client";
 import { getActiveUserCustomAIConfig } from "@/lib/user-ai-config";
@@ -342,11 +348,15 @@ async function handleAnalyzeStream(params: {
         }
 
         sendStep("file", "📂 Pinpointing broken source file...");
-        const extractPathRes = await fixAI(
-          [
-            {
-              role: "user",
-              content: `You are a build log parser. Pick the SINGLE broken source file path from the REPO FILES list that caused the error in BUILD LOGS.
+        const deterministicHit = extractErrorFileFromLogs(fullLogs, treeFiles);
+        let filePath = deterministicHit.filePath || "";
+
+        if (!filePath) {
+          const extractPathRes = await fixAI(
+            [
+              {
+                role: "user",
+                content: `You are a build log parser. Pick the SINGLE broken source file path from the REPO FILES list that caused the error in BUILD LOGS.
 Rules:
 - Return ONLY the exact relative file path from REPO FILES (no explanation, no markdown, no quotes)
 - Prefer the first user source file (not node_modules)
@@ -356,24 +366,25 @@ ${JSON.stringify(treeFiles.slice(0, 120))}
 
 BUILD LOGS:
 ${fullLogs.slice(-3500)}`,
-            },
-          ],
-          { temperature: 0.0, maxTokens: 120, customAiConfig }
-        );
-
-        const rawPath = extractPathRes.trim().replace(/^[`"'./]+|[`"']+$/g, "").split(/\s+/)[0];
-        const exactMatch = treeFiles.find((p) => p === rawPath);
-        const fuzzyMatch =
-          !exactMatch &&
-          treeFiles.find(
-            (p) => p.endsWith(`/${rawPath}`) || p.endsWith(rawPath) || rawPath.endsWith(p)
+              },
+            ],
+            { temperature: 0.0, maxTokens: 120, customAiConfig }
           );
-        const filePath = exactMatch || fuzzyMatch || previousFilePath || rawPath;
 
-        if (!filePath || !/\.[a-zA-Z0-9]{1,10}$/.test(filePath)) {
-          throw new Error(
-            `AI could not identify a specific source file from the build logs (got "${rawPath}").`
-          );
+          const rawPath = extractPathRes.trim().replace(/^[`"'./]+|[`"']+$/g, "").split(/\s+/)[0];
+          const exactMatch = treeFiles.find((p) => p === rawPath);
+          const fuzzyMatch =
+            !exactMatch &&
+            treeFiles.find(
+              (p) => p.endsWith(`/${rawPath}`) || p.endsWith(rawPath) || rawPath.endsWith(p)
+            );
+          filePath = exactMatch || fuzzyMatch || previousFilePath || rawPath;
+
+          if (!filePath || !/\.[a-zA-Z0-9]{1,10}$/.test(filePath)) {
+            throw new Error(
+              `AI could not identify a specific source file from the build logs (got "${rawPath}").`
+            );
+          }
         }
 
         sendStep(
@@ -396,11 +407,30 @@ ${fullLogs.slice(-3500)}`,
           fileContent = Buffer.from(fileData.content, "base64").toString("utf-8");
         }
 
+        // Load small imported local files so the AI sees exact type definitions on Attempt #1
+        const importedPaths = extractLocalImportPaths(fileContent, filePath, treeFiles, 3);
+        const relatedFiles: RelatedFileContext[] = [];
+        for (const impPath of importedPaths) {
+          try {
+            if (zipFileMap && zipFileMap.has(impPath)) {
+              relatedFiles.push({ path: impPath, content: zipFileMap.get(impPath)! });
+            } else if (githubToken) {
+              const impData = await getFileContent(githubToken, owner, repoName, impPath, branch);
+              relatedFiles.push({
+                path: impPath,
+                content: Buffer.from(impData.content, "base64").toString("utf-8"),
+              });
+            }
+          } catch {
+            // Skip unreadable helper files silently
+          }
+        }
+
         sendStep(
           "think",
           customAiConfig
-            ? "🧠 Custom AI Engine analyzing root cause & generating patch..."
-            : "🧠 Pipeline XR AI Engine analyzing root cause & generating patch..."
+            ? `🧠 Custom AI Engine analyzing root cause${relatedFiles.length > 0 ? ` (+${relatedFiles.length} imported context file${relatedFiles.length > 1 ? "s" : ""})` : ""}...`
+            : `🧠 Pipeline XR AI Engine analyzing root cause${relatedFiles.length > 0 ? ` (+${relatedFiles.length} imported context file${relatedFiles.length > 1 ? "s" : ""})` : ""}...`
         );
         const fixResult = await analyzeErrorWithOpenRouter(
           fullLogs,
@@ -408,7 +438,12 @@ ${fullLogs.slice(-3500)}`,
           filePath,
           repoTree,
           attempt,
-          customAiConfig
+          customAiConfig,
+          {
+            relatedFiles,
+            previousBuildLogs,
+            targetLine: deterministicHit.line,
+          }
         );
 
         sendStep("write", "✏️ Preparing Before / After code diff...");

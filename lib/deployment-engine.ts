@@ -8,6 +8,7 @@ import {
   deployGithubRepoTarballToVercel,
   deployZipBufferToVercel,
   ensureVercelProject,
+  resolveAndEnsureCleanVercelProject,
   syncEnvVarsToVercel,
 } from "@/lib/vercel-deploy";
 import { downloadProjectZipBuffer, getAdminSupabase } from "@/lib/project-source";
@@ -90,15 +91,43 @@ export class DeploymentEngine {
       }
       const teamId = process.env.VERCEL_TEAM_ID || undefined;
 
-      // Namespaced project slug so different users never collide on the platform
-      const namespacedSlug =
-        project.project_slug || buildNamespacedVercelSlug(userId, project.name);
+      // Prefer clean, readable URL slugs (e.g., pulseboard.vercel.app or pxr-pulseboard.vercel.app)
+      // while avoiding collisions with any other Pipeline XR project.
+      let namespacedSlug = project.project_slug || "";
+      let ensuredProjectId = project.vercel_project_id || null;
 
-      // Ensure hosting target project exists before syncing envs
-      const ensuredProjectId =
-        project.vercel_project_id || (await ensureVercelProject(vercelToken, namespacedSlug, teamId));
+      if (!namespacedSlug || !ensuredProjectId) {
+        const { data: existingSlugsRows } = await supabase
+          .from("projects")
+          .select("project_slug")
+          .neq("id", projectId)
+          .not("project_slug", "is", null);
 
-      if (ensuredProjectId && ensuredProjectId !== project.vercel_project_id) {
+        const takenSlugs = new Set<string>(
+          (existingSlugsRows || [])
+            .map((r: { project_slug?: string | null }) => r.project_slug || "")
+            .filter(Boolean)
+        );
+
+        if (!namespacedSlug) {
+          const resolved = await resolveAndEnsureCleanVercelProject({
+            vercelToken,
+            projectName: project.name,
+            userId,
+            takenSlugs,
+            teamId,
+          });
+          namespacedSlug = resolved.slug || buildNamespacedVercelSlug(userId, project.name);
+          ensuredProjectId = resolved.projectId;
+        } else {
+          ensuredProjectId = await ensureVercelProject(vercelToken, namespacedSlug, teamId);
+        }
+      }
+
+      if (
+        (ensuredProjectId && ensuredProjectId !== project.vercel_project_id) ||
+        (namespacedSlug && namespacedSlug !== project.project_slug)
+      ) {
         await supabase
           .from("projects")
           .update({ vercel_project_id: ensuredProjectId, project_slug: namespacedSlug })

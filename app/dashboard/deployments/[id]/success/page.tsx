@@ -70,7 +70,7 @@ export default function DeploymentSuccessPage() {
       setDeployment(dep);
 
       const liveUrl =
-        dep.alias_url || dep.deployment_url || dep.projects?.production_alias_url || null;
+        dep.alias_url || dep.projects?.production_alias_url || dep.deployment_url || null;
 
       if (liveUrl) {
         setRunningSmoke(true);
@@ -91,8 +91,8 @@ export default function DeploymentSuccessPage() {
 
   const liveUrl: string | null =
     deployment?.alias_url ||
-    deployment?.deployment_url ||
     deployment?.projects?.production_alias_url ||
+    deployment?.deployment_url ||
     null;
 
   const previewImage: string | null =
@@ -302,8 +302,8 @@ export default function DeploymentSuccessPage() {
           </Card>
         </div>
 
-        {/* Right: Real-Time Health & Lighthouse Performance */}
-        <div className="space-y-6">
+        {/* Right: Compact Real-Time Health & Audit */}
+        <div className="space-y-4">
           {liveUrl ? (
             <ProjectHealthMonitor url={liveUrl} />
           ) : (

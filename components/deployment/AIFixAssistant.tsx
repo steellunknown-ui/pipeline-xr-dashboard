@@ -67,7 +67,7 @@ type AssistantStep =
   | "success"
   | "error";
 
-const MAX_FIX_ATTEMPTS = 5;
+const MAX_FIX_ATTEMPTS = 3;
 
 async function readSseStream(
   res: Response,
