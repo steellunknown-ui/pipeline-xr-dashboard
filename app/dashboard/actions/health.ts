@@ -116,19 +116,29 @@ async function runLiveHtmlAudit(url: string) {
       altScore
   );
 
-  // SEO (real metadata & indexability checks)
+  const origin = new URL(url).origin;
+  const hasRobotsTxt = await fetch(`${origin}/robots.txt`, {
+    method: "HEAD",
+    cache: "no-store",
+    signal: AbortSignal.timeout(2500),
+  })
+    .then((r) => r.ok)
+    .catch(() => false);
+
+  // SEO (real metadata, robots.txt & indexability checks)
   const hasMetaDesc = /<meta[^>]*name=["']description["'][^>]*content=["'][^"']+["']|<meta[^>]*content=["'][^"']+["'][^>]*name=["']description["']/i.test(html);
   const hasNoIndex = /<meta[^>]*name=["']robots["'][^>]*content=["'][^"']*noindex/i.test(html);
   const titleScore = !hasTitle ? 0 : titleText.length <= 70 ? 20 : 14;
   const seoScore = Math.min(
     100,
-    (res.ok ? 25 : 0) +
+    (res.ok ? 20 : 0) +
       titleScore +
       (hasMetaDesc ? 20 : 0) +
       (hasViewport ? 10 : 0) +
       (hasH1 ? 10 : 0) +
       (!hasNoIndex ? 10 : 0) +
-      (isHttps ? 5 : 0)
+      (isHttps ? 5 : 0) +
+      (hasRobotsTxt ? 5 : 0)
   );
 
   return {
